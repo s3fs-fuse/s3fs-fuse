@@ -1,6 +1,20 @@
 ChangeLog for S3FS
 ------------------
 
+Version 1.98 -- 12 Dec, 2026 (major changes only)
+#2845 - Change default signature type to v4-only
+#2861 - Switch macOS to FUSE 3 (libfuse3)
+#2876 - #2916 - Reduce HeadObject calls using ListObjects metadata
+#2895 - Require C++17
+#2931 - #2935 - Fix truncate(2) on a closed file and in the fallback path
+#2936 - #2952 - #2953 - Fix SSE-C on multipart copies and new-object metadata, and accept binary SSE-C keys
+#2973 - Fix open files that another file is renamed over
+#2977 - Add AIX support
+#2980 - Require libcurl 7.61.1
+#3002 - #3004 - Do not follow HTTP redirects or unvalidated regions to other hosts
+#3003 - #3007 - Reject object keys and xattr names that s3fs cannot handle safely
+#3010 - Specify default_permissions with allow_other
+
 Version 1.97 -- 7 Dec, 2025 (major changes only)
 #2765 Do not honor -o nonempty when compiled with FUSE 3
 
