@@ -3619,6 +3619,16 @@ static int s3fs_release(const char* _path, struct fuse_file_info* fi)
         if(ent->IsModified()){
             if(0 != (result = ent->Flush(static_cast<int>(fi->fh), false))){
                 S3FS_PRN_ERR("failed to upload file contents for pseudo_fd(%llu) / path(%s) by result(%d)", (unsigned long long)(fi->fh), path, result);
+
+                // clear notruncate flag
+                //
+                // [NOTE]
+                // If notruncate flag is set, this flag is preserved if the file(fd) is still open.
+                //
+                autoent.Close();
+                if(!FdManager::HasOpenEntityFd(path)){
+                    StatCache::getStatCacheData()->ClearNoTruncateFlag(std::string(path));
+                }
                 return result;
             }
         }
