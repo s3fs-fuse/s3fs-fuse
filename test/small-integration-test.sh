@@ -151,6 +151,146 @@ function test_mount_nonexistent_bucket {
 
 test_mount_nonexistent_bucket
 
+# Audit how many S3 requests each common file system operation issues, so
+# that a change which adds requests fails here instead of slowing every user
+# down unnoticed.  When a change reduces requests or must add them, update
+# the expected counts below; the failure output lists each request.
+#
+# This uses its own mount with the default stat cache lifetime, so cached
+# lookups are not refetched while the test runs and the counts do not
+# depend on timing.  curldbg writes each request line to the log file
+# before the request completes, so the log holds every request of an
+# operation by the time it returns.
+function test_request_counts {
+    echo "testing the number of S3 requests for each file system operation"
+
+    # fuse-t on macOS mounts over NFS and issues its own lookups.
+    if [ "$(uname)" = "Darwin" ]; then
+        return 0
+    fi
+
+    local mountpoint="request-count-mountpoint"
+    local logfile="${PWD}/request-count-s3fs.log"
+    local dir="request-count-$$"
+    local d="${mountpoint}/${dir}"
+    local failed=0
+
+    if [ -n "${PUBLIC}" ]; then
+        local AUTH_OPT="-o public_bucket=1"
+    elif [ -n "${S3FS_PROFILE}" ]; then
+        local AUTH_OPT="-o profile=${S3FS_PROFILE}"
+    else
+        local AUTH_OPT="-o passwd_file=${S3FS_CREDENTIALS_FILE}"
+    fi
+
+    mkdir -p "${mountpoint}"
+    rm -f "${logfile}"
+
+    # shellcheck disable=SC2086
+    CURL_CA_BUNDLE="${S3PROXY_CACERT_FILE}" "${S3FS}" "${TEST_BUCKET_1}" "${mountpoint}" \
+        -o use_path_request_style \
+        -o url="${S3_URL}" \
+        -o region="${S3_ENDPOINT}" \
+        ${AUTH_OPT} \
+        -o use_xattr \
+        -o multipart_size=5 \
+        -o curldbg \
+        -o logfile="${logfile}" \
+        -f &
+    local pid=$!
+    if ! retry 200 grep -q "${mountpoint}" /proc/mounts; then
+        kill "${pid}" 2>/dev/null || true
+        cat "${logfile}"
+        return 1
+    fi
+
+    # Look up the mount root, so that the first operation does not count
+    # it.  Desktop sessions also probe a new mount for files like
+    # autorun.inf, so wait until the log stops growing to not count these.
+    stat "${mountpoint}" > /dev/null
+    local size=-1
+    while [ "${size}" != "$(wc -c < "${logfile}")" ]; do
+        size=$(wc -c < "${logfile}")
+        sleep 1
+    done
+
+    # Run a command and compare the requests that it issued, summarized as
+    # the number of each method in name order, with the expected summary.
+    function check_requests {
+        local expected="$1"
+        shift
+        local offset
+        offset=$(($(wc -c < "${logfile}") + 1))
+        "$@" > /dev/null
+        local requests
+        requests=$(tail -c "+${offset}" "${logfile}" | sed -n -E 's/.*\[CURL DBG\] > ([A-Z]+) ([^ ]*) .*/\1 \2/p')
+        local actual
+        actual=$(echo "${requests}" | awk 'NF { print $1 }' | sort | uniq -c | awk '{ printf "%s%s=%s", sep, $2, $1; sep = " " }')
+        if [ "${actual:-none}" != "${expected}" ]; then
+            echo "unexpected requests for: $*"
+            echo "  expected: ${expected}"
+            echo "  actual:   ${actual:-none}"
+            awk '{ print "    " $0 }' <<< "${requests}"
+            failed=1
+        fi
+    }
+
+    # Each count depends on what the earlier operations left in the stat
+    # cache, so keep the order.
+    #
+    # The counts also depend on the system calls that each command makes,
+    # which differ between GNU coreutils and the uutils coreutils that
+    # newer Ubuntu releases ship.  So create files with shell redirection
+    # rather than touch or dd, which may also truncate or set times, use
+    # touch -c so that GNU touch does not open the file, and do not leave
+    # a dangling symlink, whose target uutils ls looks up.
+    check_requests "GET=1 HEAD=2 PUT=1" mkdir "${d}"
+    check_requests "none" stat "${d}"
+    check_requests "GET=1 HEAD=4 PUT=1" sh -c ": > '${d}/empty'"
+    check_requests "GET=1 HEAD=3 PUT=2" sh -c "echo hello > '${d}/small'"
+    check_requests "none" stat "${d}/small"
+    check_requests "GET=1 HEAD=1" cat "${d}/small"
+    check_requests "HEAD=2 PUT=2" sh -c "echo again > '${d}/small'"
+    check_requests "GET=1 HEAD=2 PUT=1" sh -c "echo more >> '${d}/small'"
+    check_requests "GET=1 HEAD=1 PUT=1" truncate -s 3 "${d}/small"
+    check_requests "HEAD=1 PUT=1" chmod 600 "${d}/small"
+    check_requests "HEAD=1 PUT=1" touch -c -m -d @1000000000 "${d}/small"
+    check_requests "HEAD=1 PUT=1" set_xattr user.key value "${d}/small"
+    check_requests "HEAD=1" get_xattr user.key "${d}/small"
+    check_requests "GET=1 HEAD=2 PUT=1" ln -s empty "${d}/link"
+    check_requests "none" readlink "${d}/link"
+    check_requests "DELETE=1 GET=2 HEAD=2 PUT=1" mv "${d}/small" "${d}/renamed"
+    check_requests "GET=1 HEAD=2" test ! -e "${d}/missing"
+    check_requests "GET=2 HEAD=3" ls -l "${d}"
+    # An object that another client wrote, so not in the stat cache
+    echo hello | s3_cp "${TEST_BUCKET_1}/${dir}/external"
+    check_requests "HEAD=1" stat "${d}/external"
+    check_requests "GET=1 HEAD=1" cat "${d}/external"
+    # Larger than multipart_size, so a multipart upload
+    check_requests "GET=1 HEAD=3 POST=2 PUT=3" sh -c "head -c 12582912 /dev/zero > '${d}/large'"
+    check_requests "GET=1 HEAD=2 PUT=1" mkdir "${d}/sub"
+    check_requests "DELETE=1 GET=5 HEAD=4 PUT=1" mv "${d}/sub" "${d}/sub2"
+    check_requests "DELETE=1 GET=2 HEAD=1" rmdir "${d}/sub2"
+    check_requests "DELETE=5" rm "${d}/renamed" "${d}/empty" "${d}/link" "${d}/external" "${d}/large"
+    check_requests "DELETE=1 GET=2 HEAD=1" rmdir "${d}"
+
+    fusermount3 -u "${mountpoint}" 2>/dev/null || umount "${mountpoint}"
+    local rc=0
+    wait "${pid}" || rc=$?
+    rmdir "${mountpoint}"
+    if [ "${rc}" -ne 0 ]; then
+        cat "${logfile}"
+        echo "s3fs exited with status ${rc}"
+        return 1
+    fi
+    if [ "${failed}" -ne 0 ]; then
+        return 1
+    fi
+    rm -f "${logfile}"
+}
+
+test_request_counts
+
 for flag in "${FLAGS[@]}"; do
     echo "testing s3fs flag: ${flag}"
 
