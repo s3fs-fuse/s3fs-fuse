@@ -149,7 +149,187 @@ function test_mount_nonexistent_bucket {
     rmdir "${mountpoint}"
 }
 
+# Compare an object in TEST_BUCKET_LARGE with a local copy: its size, that
+# it was uploaded or copied in at least min_parts parts, and its data.  The
+# data is read from S3Proxy rather than through s3fs, which would download
+# all of it into its temporary file.
+function check_large_object {
+    local object="$1"
+    local reference="$2"
+    local min_parts="$3"
+    local rc=0
+
+    local headers
+    headers=$(s3_head "${TEST_BUCKET_LARGE}/${object}" || true)
+    local size
+    size=$(get_size "${reference}")
+    if ! has_header "${headers}" "Content-Length: ${size}"; then
+        echo "${object}: expected size ${size}"
+        rc=1
+    fi
+    # A multipart ETag ends with the number of parts.
+    local parts
+    parts=$(sed -n -E 's/^ETag: *"?[0-9a-f]+-([0-9]+)"?.*/\1/ip' <<< "${headers}")
+    if [ -z "${parts}" ] || [ "${parts}" -lt "${min_parts}" ]; then
+        echo "${object}: expected at least ${min_parts} parts, got: ${parts:-none}"
+        rc=1
+    fi
+    if ! s3_get "${TEST_BUCKET_LARGE}/${object}" | cmp - "${reference}"; then
+        echo "${object}: data differs from the reference"
+        rc=1
+    fi
+    return "${rc}"
+}
+
+# Write, change, copy, and truncate a 5 GiB file.  The test mounts
+# TEST_BUCKET_LARGE, which S3Proxy keeps in sparse files, and the file holds
+# a few blocks of data with holes between them.  So neither s3fs's temporary
+# file, nor S3Proxy's store, nor the reference copy uses much more disk
+# space than the blocks.  Nothing reads the whole file through s3fs, which
+# would fill its temporary file.
+function test_large_file {
+    echo "testing large file operations"
+
+    # Only the S3Proxy started by these tests keeps the bucket in sparse
+    # files, and fuse-t mounts differently.
+    if [ -z "${S3PROXY_BINARY}" ] || [ "$(uname)" = "Darwin" ]; then
+        echo "skipping: requires a local S3Proxy and Linux"
+        return 0
+    fi
+
+    local mountpoint="large-file-mountpoint"
+    local logfile="large-file-s3fs.log"
+    local file="large-file-$$"
+    local path="${mountpoint}/${file}"
+    local reference
+    reference=$(mktemp)
+
+    if [ -n "${PUBLIC}" ]; then
+        local AUTH_OPT="-o public_bucket=1"
+    elif [ -n "${S3FS_PROFILE}" ]; then
+        local AUTH_OPT="-o profile=${S3FS_PROFILE}"
+    else
+        local AUTH_OPT="-o passwd_file=${S3FS_CREDENTIALS_FILE}"
+    fi
+
+    if ! s3_head "${TEST_BUCKET_LARGE}" > /dev/null; then
+        s3_mb "${TEST_BUCKET_LARGE}"
+    fi
+    mkdir -p "${mountpoint}"
+
+    # shellcheck disable=SC2086
+    CURL_CA_BUNDLE="${S3PROXY_CACERT_FILE}" "${S3FS}" "${TEST_BUCKET_LARGE}" "${mountpoint}" \
+        -o use_path_request_style \
+        -o url="${S3_URL}" \
+        -o region="${S3_ENDPOINT}" \
+        ${AUTH_OPT} \
+        -o multipart_size=5 \
+        -o use_xattr \
+        -f > "${logfile}" 2>&1 &
+    local pid=$!
+    retry 200 grep -q "${mountpoint}" /proc/mounts || return 1
+
+    local GiB=$((1024 * 1024 * 1024))
+    local size=$((5 * GiB))
+    local part_size=$((5 * 1024 * 1024))
+    local block=65536
+    local rc=0
+
+    # Random blocks at the start, across the boundary between the first two
+    # parts, in the middle, and at the end, which sets the size.  s3fs
+    # uploads it in size / part_size parts, but merges the last part into
+    # the one before it.
+    ./write_multiblock -f "${path}" -f "${reference}" \
+        -p "0:${block}" \
+        -p "$((part_size - block / 2)):${block}" \
+        -p "$((size / 2 + 12345)):${block}" \
+        -p "$((size - block)):${block}"
+    if [ "$(get_size "${path}")" != "${size}" ]; then
+        echo "unexpected size: $(get_size "${path}")"
+        rc=1
+    fi
+    check_large_object "${file}" "${reference}" 1000 || rc=1
+
+    # Changing a block uploads its part and copies the others.
+    ./write_multiblock -f "${path}" -f "${reference}" -p "$((3 * GiB + 777)):${block}"
+    check_large_object "${file}" "${reference}" 2 || rc=1
+
+    # A read beyond 4 GiB downloads only its range.
+    local skip=$(((size - block) / block))
+    if ! cmp <(dd if="${path}" bs="${block}" skip="${skip}" count=1 status=none) \
+             <(dd if="${reference}" bs="${block}" skip="${skip}" count=1 status=none); then
+        echo "read at offset $((skip * block)) differs from the reference"
+        rc=1
+    fi
+
+    # Changing metadata copies the object onto itself, in parts.
+    chmod 600 "${path}"
+    if ! has_header "$(s3_head "${TEST_BUCKET_LARGE}/${file}")" "x-amz-meta-mode: $((8#100600))"; then
+        echo "chmod did not update the mode"
+        rc=1
+    fi
+    check_large_object "${file}" "${reference}" 2 || rc=1
+
+    set_xattr user.key value "${path}"
+    if [ "$(get_xattr user.key "${path}")" != "value" ] ||
+       ! has_header "$(s3_head "${TEST_BUCKET_LARGE}/${file}")" "x-amz-meta-xattr:"; then
+        echo "setting an xattr did not update the object"
+        rc=1
+    fi
+    check_large_object "${file}" "${reference}" 2 || rc=1
+
+    # Renaming copies the object in parts.
+    mv "${path}" "${path}-renamed"
+    if s3_head "${TEST_BUCKET_LARGE}/${file}" > /dev/null; then
+        echo "rename left the source object"
+        rc=1
+    fi
+    file="${file}-renamed"
+    path="${path}-renamed"
+    check_large_object "${file}" "${reference}" 2 || rc=1
+
+    # Growing copies the object and uploads the zeros after it.  Shrinking
+    # copies the part of it that is kept.
+    truncate -s $((6 * GiB)) "${path}" "${reference}"
+    check_large_object "${file}" "${reference}" 2 || rc=1
+    truncate -s $((1 * GiB)) "${path}" "${reference}"
+    check_large_object "${file}" "${reference}" 2 || rc=1
+
+    # S3 allows at most 10000 parts, so s3fs refuses to upload more without
+    # sending any of them.
+    local too_large="${mountpoint}/too-large-$$"
+    if truncate -s $((10000 * part_size + 1)) "${too_large}" 2> /dev/null; then
+        echo "uploading more than 10000 parts did not fail"
+        rc=1
+    fi
+    if s3_head "${TEST_BUCKET_LARGE}/too-large-$$" > /dev/null; then
+        echo "uploading more than 10000 parts created an object"
+        rc=1
+    fi
+
+    # s3fs still reports the file that it did not upload, so removing it
+    # may fail.
+    rm -f "${too_large}" || true
+    rm -f "${path}" "${reference}"
+    if [ "$(id -u)" -eq 0 ]; then
+        umount "${mountpoint}"
+    else
+        fusermount3 -u "${mountpoint}"
+    fi
+    if ! wait "${pid}"; then
+        echo "s3fs exited with an error"
+        rc=1
+    fi
+    rmdir "${mountpoint}"
+    if [ "${rc}" -ne 0 ]; then
+        cat "${logfile}"
+        return 1
+    fi
+    rm -f "${logfile}"
+}
+
 test_mount_nonexistent_bucket
+test_large_file
 
 # Audit how many S3 requests each common file system operation issues, so
 # that a change which adds requests fails here instead of slowing every user

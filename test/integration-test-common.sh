@@ -82,8 +82,10 @@ fi
 : "${S3_ENDPOINT:="us-east-1"}"
 : "${S3FS_CREDENTIALS_FILE:="passwd-s3fs"}"
 : "${TEST_BUCKET_1:="s3fs-integration-test"}"
+: "${TEST_BUCKET_LARGE:="s3fs-integration-test-large"}"
 
 export TEST_BUCKET_1
+export TEST_BUCKET_LARGE
 export S3_URL
 export S3_ENDPOINT
 export S3PROXY_CACERT_FILE
@@ -191,7 +193,24 @@ function start_s3proxy {
             S3PROXY_CACERT_FILE=""
         fi
 
-        java -jar "${S3PROXY_BINARY}" --properties "${S3PROXY_CONFIG}" &
+        # Most tests use the in-memory store, which has no limits on name
+        # length and supports server-side encryption.  TEST_BUCKET_LARGE
+        # is kept in files instead.  S3Proxy leaves runs of zeros as holes,
+        # so a large object of zeros costs neither memory nor disk space.
+        # The second configuration differs only in its store, as S3Proxy
+        # requires.
+        S3PROXY_TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/s3proxy-XXXXXX")
+        mkdir "${S3PROXY_TMPDIR}/blobs"
+        {
+            grep -v '^jclouds\.' "${S3PROXY_CONFIG}"
+            echo "jclouds.provider=filesystem"
+            echo "jclouds.filesystem.basedir=${S3PROXY_TMPDIR}/blobs"
+            echo "s3proxy.bucket-locator.1=${TEST_BUCKET_LARGE}"
+        } > "${S3PROXY_TMPDIR}/filesystem.conf"
+
+        java -jar "${S3PROXY_BINARY}" \
+            --properties "${S3PROXY_CONFIG}" \
+            --properties "${S3PROXY_TMPDIR}/filesystem.conf" &
         S3PROXY_PID=$!
 
         # wait for S3Proxy to start
@@ -231,6 +250,13 @@ function stop_s3proxy {
     if [ -n "${S3PROXY_PID}" ]
     then
         kill "${S3PROXY_PID}"
+        wait "${S3PROXY_PID}" || true
+        S3PROXY_PID=""
+    fi
+    if [ -n "${S3PROXY_TMPDIR}" ]
+    then
+        rm -rf "${S3PROXY_TMPDIR}"
+        S3PROXY_TMPDIR=""
     fi
 
     if [ -n "${CHAOS_HTTP_PROXY_PID}" ]
