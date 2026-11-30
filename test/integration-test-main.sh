@@ -3178,6 +3178,12 @@ function test_statvfs() {
     fi
 }
 
+# [NOTE]
+# The tests that a path of PATH_MAX - 1 bytes can be created, mkdir/03.t,
+# mkfifo/03.t, rename/02.t, rmdir/03.t and symlink/03.t, are excluded.  Such a
+# path is longer than the 1024 bytes that S3 allows in a key, so S3 and, since
+# 4.3.0, S3Proxy refuse it, which s3fs reports as ENAMETOOLONG.
+#
 function test_pjdfstest_chflags() {
     describe "Testing the pjdfstest : chflags..."
 
@@ -3220,14 +3226,14 @@ function test_pjdfstest_link() {
 function test_pjdfstest_mkdir() {
     describe "Testing the pjdfstest : mkdir..."
 
-    prove -rv ../../pjdfstest/tests/mkdir/0[347-9].t \
+    prove -rv ../../pjdfstest/tests/mkdir/0[47-9].t \
               ../../pjdfstest/tests/mkdir/1[12]*.t
 }
 
 function test_pjdfstest_mkfifo() {
     describe "Testing the pjdfstest : mkfifo..."
 
-    prove -rv ../../pjdfstest/tests/mkfifo/0[3478].t \
+    prove -rv ../../pjdfstest/tests/mkfifo/0[478].t \
               ../../pjdfstest/tests/mkfifo/1*.t
 }
 
@@ -3280,7 +3286,7 @@ function test_pjdfstest_posix_fallocate() {
 function test_pjdfstest_rename() {
     describe "Testing the pjdfstest : rename..."
 
-    prove -rv ../../pjdfstest/tests/rename/0[2-36-8].t \
+    prove -rv ../../pjdfstest/tests/rename/0[36-8].t \
               ../../pjdfstest/tests/rename/1[15-9].t \
               ../../pjdfstest/tests/rename/22.t
 }
@@ -3290,14 +3296,14 @@ function test_pjdfstest_rmdir() {
 
     # TODO: explain exclusions
     # fails with -o use_cache: ../../pjdfstest/tests/rmdir/01.t
-    prove -rv ../../pjdfstest/tests/rmdir/0[3-59].t \
+    prove -rv ../../pjdfstest/tests/rmdir/0[459].t \
               ../../pjdfstest/tests/rmdir/1[02-5].t
 }
 
 function test_pjdfstest_symlink() {
     describe "Testing the pjdfstest : symlink..."
 
-    prove -rv ../../pjdfstest/tests/symlink/0[13479].t \
+    prove -rv ../../pjdfstest/tests/symlink/0[1479].t \
               ../../pjdfstest/tests/symlink/1*.t
 }
 
