@@ -12,18 +12,18 @@ S3FS \- FUSE-based file system backed by Amazon S3
 \fBumount mountpoint
 For root.
 .TP
-\fBfusermount -u mountpoint
+\fBfusermount3 -u mountpoint
 For unprivileged user.
 .SS utility mode (remove interrupted multipart uploading objects)
 .TP
 \fBs3fs --incomplete-mpu-list (-u) bucket
 .TP
-\fBs3fs --incomplete-mpu-abort[=all | =<expire date format>] bucket
+\fBs3fs --incomplete-mpu-abort[=all | =<date format>] bucket
 .SH DESCRIPTION
 s3fs is a FUSE filesystem that allows you to mount an Amazon S3 bucket as a local filesystem. It stores files natively and transparently in S3 (i.e., you can use other programs to access the same files).
 .SH AUTHENTICATION
 s3fs supports the standard AWS credentials file (https://docs.aws.amazon.com/cli/latest/userguide/cli-config-files.html) stored in `${HOME}/.aws/credentials`.
-Alternatively, s3fs supports a custom passwd file. Only AWS credentials file format can be used when AWS session token is required.
+Alternatively, s3fs supports a custom passwd file. The passwd file cannot hold an AWS session token; use the AWS credentials file or the \fBAWS_SESSION_TOKEN\fP environment variable instead.
 The s3fs password file has this format (use this format if you have only one set of credentials):
 .RS 4
 \fBaccessKeyId\fP:\fBsecretAccessKey\fP
@@ -40,7 +40,7 @@ Password files can be stored in two locations:
  \fB$HOME/.passwd-s3fs\fP   [0600]
 .RE
 .PP
-s3fs also recognizes the \fBAWS_ACCESS_KEY_ID\fP and \fBAWS_SECRET_ACCESS_KEY\fP environment variables.
+s3fs also recognizes the \fBAWS_ACCESS_KEY_ID\fP, \fBAWS_SECRET_ACCESS_KEY\fP, and \fBAWS_SESSION_TOKEN\fP environment variables.
 .SH OPTIONS
 .SS "general options"
 .TP
@@ -50,6 +50,9 @@ print help
 \fB\  \fR   \fB\-\-version\fR
 print version
 .TP
+\fB\-d\fR   \fB\-\-debug\fR
+Turn on DEBUG messages to syslog. Specifying \-d twice turns on FUSE debug messages to STDOUT.
+.TP
 \fB\-f\fR
 FUSE foreground option - do not run as daemon.
 .TP
@@ -57,7 +60,7 @@ FUSE foreground option - do not run as daemon.
 FUSE single-threaded option (disables multi-threaded operation)
 .SS "mount options"
 .TP
-All s3fs options must given in the form where "opt" is:
+Most s3fs options are given in the form where "opt" is:
  <option_name>=<option_value>
 .TP
 \fB\-o\fR bucket
@@ -94,7 +97,7 @@ this option can not be specified with use_sse.
 this option has been replaced by new storage_class option.
 .TP
 \fB\-o\fR use_sse (default is disable)
-Specify three type Amazon's Server-Site Encryption: SSE-S3, SSE-C or SSE-KMS. SSE-S3 uses Amazon S3-managed encryption keys, SSE-C uses customer-provided encryption keys, and SSE-KMS uses the master key which you manage in AWS KMS.
+Specify three type Amazon's Server-Side Encryption: SSE-S3, SSE-C or SSE-KMS. SSE-S3 uses Amazon S3-managed encryption keys, SSE-C uses customer-provided encryption keys, and SSE-KMS uses the master key which you manage in AWS KMS.
 You can specify "use_sse" or "use_sse=1" enables SSE-S3 type (use_sse=1 is old type parameter).
 Case of setting SSE-C, you can specify "use_sse=custom", "use_sse=custom:<custom key file path>" or "use_sse=<custom key file path>" (only <custom key file path> specified is old type parameter).
 You can use "c" for short "custom".
@@ -104,10 +107,10 @@ If there are some keys after first line, those are used downloading object which
 So that, you can keep all SSE-C keys in file, that is SSE-C key history.
 If you specify "custom" ("c") without file path, you need to set custom key by load_sse_c option or AWSSSECKEYS environment. (AWSSSECKEYS environment has some SSE-C keys with ":" separator.)
 This option is used to decide the SSE type.
-So that if you do not want to encrypt a object at uploading, but you need to decrypt encrypted object at downloading, you can use load_sse_c option instead of this option.
+So that if you do not want to encrypt an object at uploading, but you need to decrypt encrypted object at downloading, you can use load_sse_c option instead of this option.
 For setting SSE-KMS, specify "use_sse=kmsid" or "use_sse=kmsid:<kms id>".
 You can use "k" for short "kmsid".
-If you san specify SSE-KMS type with your <kms id> in AWS KMS, you can set it after "kmsid:" (or "k:").
+If you specify SSE-KMS type with your <kms id> in AWS KMS, you can set it after "kmsid:" (or "k:").
 If you specify only "kmsid" ("k"), you need to set AWSSSEKMSID environment which value is <kms id>.
 You must be careful about that you can not use the KMS id which is not same EC2 region.
 Additionally, if you specify SSE-KMS, your endpoints must use Secure Sockets Layer(SSL) or Transport Layer Security(TLS).
@@ -120,7 +123,7 @@ So that you can keep all SSE-C keys in file, that is SSE-C key history.
 AWSSSECKEYS environment is as same as this file contents.
 .TP
 \fB\-o\fR passwd_file (default="")
-specify the path to the password file, which which takes precedence over the password in $HOME/.passwd-s3fs and /etc/passwd-s3fs
+specify the path to the password file, which takes precedence over the password in $HOME/.passwd-s3fs and /etc/passwd-s3fs
 .TP
 \fB\-o\fR ahbe_conf (default="" which means disabled)
 This option specifies the configuration file path which file is the additional HTTP header by file (object) extension.
@@ -250,7 +253,7 @@ If the disk free space is smaller than this value, s3fs do not use disk space as
 sets min free space ratio of the disk. The value of this option can be between 0 and 100. It will control
 the size of the cache according to this ratio to ensure that the idle ratio of the disk is greater than this value.
 For example, when the disk space is 50GB, the default value will
-ensure that the disk will reserve at least 50GB * 10%% = 5GB of remaining space.
+ensure that the disk will reserve at least 50GB * 10% = 5GB of remaining space.
 .TP
 \fB\-o\fR multipart_threshold (default="25")
 threshold, in MB, to use multipart upload instead of
@@ -340,12 +343,12 @@ This option instructs s3fs to use IBM IAM authentication. In this mode, the AWSA
 \fB\-o\fR ibm_iam_endpoint (default is https://iam.cloud.ibm.com)
 Sets the URL to use for IBM IAM authentication.
 .TP
-\fB\-o\fR credlib (default=\"\" which means disabled)
+\fB\-o\fR credlib (default="" which means disabled)
 Specifies the shared library that handles the credentials containing the authentication token.
-If this option is specified, the specified credential and token processing provided by the shared library ant will be performed instead of the built-in credential processing.
+If this option is specified, the specified credential and token processing provided by the shared library will be performed instead of the built-in credential processing.
 This option cannot be specified with passwd_file, profile, use_session_token, ecs, ibm_iam_auth, ibm_iam_endpoint, imdsv1only and iam_role option.
 .TP
-\fB\-o\fR credlib_opts (default=\"\" which means disabled)
+\fB\-o\fR credlib_opts (default="" which means disabled)
 Specifies the options to pass when the shared library specified in credlib is loaded and then initialized.
 For the string specified in this option, specify the string defined by the shared library.
 .TP
@@ -365,11 +368,11 @@ By default, when doing multipart upload, the range of unchanged data will use PU
 When nocopyapi or norenameapi is specified, use of PUT (copy api) is invalidated even if this option is not specified.
 .TP
 \fB\-o\fR nocopyapi - for other incomplete compatibility object storage.
-For a distributed object storage which is compatibility S3 API without PUT (copy api).
+Enable compatibility with S3-like APIs which do not support PUT (copy api).
 If you set this option, s3fs do not use PUT with "x-amz-copy-source" (copy api). Because traffic is increased 2-3 times by this option, we do not recommend this.
 .TP
 \fB\-o\fR norenameapi - for other incomplete compatibility object storage.
-For a distributed object storage which is compatibility S3 API without PUT (copy api).
+Enable compatibility with S3-like APIs which do not support PUT (copy api).
 This option is a subset of nocopyapi option. The nocopyapi option does not use copy-api for all command (ex. chmod, chown, touch, mv, etc), but this option does not use copy-api for only rename command (ex. mv).
 If this option is specified with nocopyapi, then s3fs ignores it.
 .TP
@@ -433,7 +436,7 @@ If this file does not exist on macOS, then "/etc/apache2/mime.types" is checked 
 \fB\-o\fR proxy (default="")
 This option specifies a proxy to S3 server.
 Specify the proxy with '[<scheme://]hostname(fqdn)[:<port>]' formatted.
-'<schema>://' can be omitted, and 'http://' is used when omitted.
+\&'<schema>://' can be omitted, and 'http://' is used when omitted.
 Also, ':<port>' can also be omitted. If omitted, port 443 is used for HTTPS schema, and port 1080 is used otherwise.
 This option is the same as the curl command's '--proxy(-x)' option and libcurl's 'CURLOPT_PROXY' flag.
 This option is equivalent to and takes precedence over the environment variables 'http_proxy', 'all_proxy', etc.
@@ -456,7 +459,7 @@ You can use this option to specify the log file that s3fs outputs.
 If you specify a log file with this option, it will reopen the log file when s3fs receives a SIGHUP signal. You can use the SIGHUP signal for log rotation.
 .TP
 \fB\-o\fR dbglevel (default="crit")
-Set the debug message level. set value as crit (critical), err (error), warn (warning), info (information) to debug level. default debug level is critical.
+Set the debug message level. set value as crit (critical), err (error), warn (warning), info (information), dbg (debug) to debug level. default debug level is critical.
 If s3fs run with "-d" option, the debug level is set information.
 When s3fs catch the signal SIGUSR2, the debug level is bump up.
 .TP
@@ -533,7 +536,7 @@ The amount of local cache storage used can be indirectly controlled  with "\-o e
 .TP
 Since s3fs always requires some storage space for operation, it creates temporary files to store incoming write requests until the required s3 request size is reached and the segment has been uploaded. After that, this data is truncated in the temporary file to free up storage space.
 .TP
-Per file you need at least twice the part size (default 5MB or "-o multipart_size") for writing multipart requests or space for the whole file if single requests are enabled ("\-o nomultipart").
+Per file you need at least twice the part size (default 10MB or "\-o multipart_size") for writing multipart requests or space for the whole file if single requests are enabled ("\-o nomultipart").
 .SH PERFORMANCE CONSIDERATIONS
 .TP
 This section discusses settings to improve s3fs performance.
@@ -550,19 +553,18 @@ s3fs is a multi-threaded application. Depending on the workload it may use multi
 .TP
 s3fs provides several options (e.g. "max_thread_count" option) to control behaviour and thus indirectly the performance. The possible combinations of these options in conjunction with the various S3 backends are so varied that there is no individual recommendation other than the default values. Improved individual settings can be found by testing and measuring.
 .TP
-The two options "Enable negative cache" ("\-o enable_negative_cache") and "Disable support of alternative directory names" ("\-o notsup_compat_dir") can be used to control shared access to the same bucket by different applications:
-.TP
+The two options "Disable negative cache" ("\-o disable_negative_cache") and "Enable support of alternative directory names" ("\-o compat_dir") can be used to control shared access to the same bucket by different applications:
 .IP \[bu]
-Enable negative cache ("\-o enable_negative_cache")
+Disable negative cache ("\-o disable_negative_cache")
 .RS
 .TP
-If a bucket is used exclusively by an s3fs instance, you can enable the cache for non-existent files and directories with "\-o enable_negative_cache". This eliminates repeated requests to check the existence of an object, saving time and possibly money.
+By default, s3fs caches the non-existence of files and directories. This eliminates repeated requests to check the existence of an object, saving time and possibly money. If other clients create objects in the same bucket, s3fs may not see them until the cache entry expires. You can disable this cache with "\-o disable_negative_cache".
 .RE
 .IP \[bu]
 Enable support of alternative directory names ("\-o compat_dir")
 .RS
 .TP
-s3fs recognizes "dir/" objects as directories. Clients other than s3fs may use "dir", "dir_$folder$" objects as directories, or directory objects may not exist. In order for s3fs to recognize these as directories, you can specify the "compat_dir" option.
+s3fs recognizes "dir/" objects as directories. Clients other than s3fs may use "dir_$folder$" objects as directories. In order for s3fs to recognize these as directories, you can specify the "compat_dir" option.
 .RE
 .SH NOTES
 .TP
@@ -570,8 +572,8 @@ The maximum size of objects that s3fs can handle depends on Amazon S3. For examp
 .TP
 s3fs leverages /etc/mime.types to "guess" the "correct" content-type based on file name extension. This means that you can copy a website to S3 and serve it up directly from S3 with correct content-types!
 .SH SEE ALSO
-fuse(8), mount(8), fusermount(1), fstab(5)
+fuse(8), mount(8), fusermount3(1), fstab(5)
 .SH BUGS
-Due to S3's "eventual consistency" limitations, file creation can and will occasionally fail. Even after a successful create, subsequent reads can fail for an indeterminate time, even after one or more successful reads. Create and read enough files and you will eventually encounter this failure. This is not a flaw in s3fs and it is not something a FUSE wrapper like s3fs can work around. The retries option does not address this issue. Your application must either tolerate or compensate for these failures, for example by retrying creates or reads.
+Amazon S3 offers strong read-after-write consistency, but some other S3 implementations are only eventually consistent. With these, reads can return stale data, and objects that were just created may not be found, for an indeterminate time. This is not a flaw in s3fs and it is not something a FUSE wrapper like s3fs can work around. The retries option does not address this issue. Your application must either tolerate or compensate for these failures, for example by retrying creates or reads.
 .SH AUTHOR
 s3fs has been written by Randy Rizun <rrizun@gmail.com>.
