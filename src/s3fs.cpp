@@ -3812,14 +3812,15 @@ static int readdir_multi_head(const std::string& strpath, const S3ObjList& head,
     }
     if(support_compat_dir && !notfound_list.empty()){      // [NOTE] not need to lock to access this here.
         // dummy header
-        mode_t dirmask = umask(0);      // macos does not have getumask()
-        umask(dirmask);
-
+        //
+        // [NOTE]
+        // There is no mode header, so that the mode is the default which
+        // get_object_attribute() gives a directory with no object.
+        //
         headers_t   dummy_header;
         dummy_header["Content-Type"]     = "application/x-directory";          // directory
         dummy_header["x-amz-meta-uid"]   = std::to_string(is_s3fs_uid ? s3fs_uid : geteuid());
         dummy_header["x-amz-meta-gid"]   = std::to_string(is_s3fs_gid ? s3fs_gid : getegid());
-        dummy_header["x-amz-meta-mode"]  = std::to_string(S_IFDIR | (~dirmask & (S_IRWXU | S_IRWXG | S_IRWXO)));
         dummy_header["x-amz-meta-atime"] = "0";
         dummy_header["x-amz-meta-ctime"] = "0";
         dummy_header["x-amz-meta-mtime"] = "0";
@@ -3835,8 +3836,16 @@ static int readdir_multi_head(const std::string& strpath, const S3ObjList& head,
                 }
 
                 // Set stat structure
+                //
+                // [NOTE]
+                // The default mode depends on the trailing slash of the path.
+                //
+                std::string dirkey = dirpath;
+                if('/' != *dirkey.rbegin()){
+                    dirkey += '/';
+                }
                 struct stat st;
-                if(!convert_header_to_stat(dirpath, dummy_header, st, true)){       // forcedir=true
+                if(!convert_header_to_stat(dirkey, dummy_header, st, true)){        // forcedir=true
                     S3FS_PRN_ERR("failed convert headers to stat[path=%s], so fill empty stat.", dirpath.c_str());
                     syncfiller.Fill(bpath, nullptr);
                 }else{
