@@ -2849,6 +2849,147 @@ function test_not_existed_dir_obj() {
     rm -rf not_existed_dir_parent
 }
 
+function is_compat_dir_mount {
+    s3fs_args | grep -q -E '(^|[ ,])compat_dir([ ,]|$)'
+}
+
+# Checks that NAME in the current directory is a listed directory.
+function assert_listed_dir {
+    local NAME="$1"
+    if [ ! -d "${NAME}" ]; then
+        echo "Expect \"${NAME}\" to be a directory, but it is not"
+        return 1
+    fi
+    # shellcheck disable=SC2010
+    if ! ls -1 | grep -q -x -F "${NAME}"; then
+        echo "Expect to list \"${NAME}\", but it is not listed"
+        return 1
+    fi
+}
+
+# Checks that NAME in the current directory neither exists nor is listed.
+function assert_not_listed {
+    local NAME="$1"
+    if [ -e "${NAME}" ]; then
+        echo "Expect \"${NAME}\" not to exist, but it does"
+        return 1
+    fi
+    # shellcheck disable=SC2010
+    if ls -1 | grep -q -x -F "${NAME}"; then
+        echo "Expect not to list \"${NAME}\", but it is listed"
+        return 1
+    fi
+}
+
+#
+# Directory objects created by other clients take three forms: "dir/",
+# the pre-1.63 "dir" with a directory Content-Type, and "dir_$folder$".
+# s3fs recognizes the first two by default and the last only with
+# compat_dir.  "$" is percent-encoded in the object URLs.
+#
+function test_compat_dir_objects() {
+    describe "Test directory objects created by other clients with and without compat_dir..."
+
+    local PREFIX; PREFIX=$(basename "${PWD}")
+    local SLASH_DIR="${TEST_DIR}_slash"
+    local NOSLASH_DIR="${TEST_DIR}_noslash"
+    local FOLDER_DIR="${TEST_DIR}_folder"
+    local FOLDER_KEY="${PREFIX}/${FOLDER_DIR}_\$folder\$"
+    local FOLDER_URL_KEY="${PREFIX}/${FOLDER_DIR}_%24folder%24"
+
+    s3_cp "${TEST_BUCKET_1}/${PREFIX}/${SLASH_DIR}/" --header "Content-Type: application/x-directory" < /dev/null
+    s3_cp "${TEST_BUCKET_1}/${PREFIX}/${NOSLASH_DIR}" --header "Content-Type: application/x-directory" < /dev/null
+    s3_cp "${TEST_BUCKET_1}/${FOLDER_URL_KEY}" --header "Content-Type: application/octet-stream" < /dev/null
+
+    assert_listed_dir "${SLASH_DIR}"
+    assert_listed_dir "${NOSLASH_DIR}"
+
+    # the "_$folder$" key itself is never shown as a file
+    # shellcheck disable=SC2010
+    if ls -1 | grep -q -F "\$folder\$"; then
+        echo "Expect no \"\$folder\$\" entries to be listed, but found:"
+        ls -1
+        return 1
+    fi
+
+    if is_compat_dir_mount; then
+        assert_listed_dir "${FOLDER_DIR}"
+    else
+        assert_not_listed "${FOLDER_DIR}"
+    fi
+
+    # rmdir removes the object of each form
+    rmdir "${SLASH_DIR}"
+    rmdir "${NOSLASH_DIR}"
+    assert_not_listed "${SLASH_DIR}"
+    assert_not_listed "${NOSLASH_DIR}"
+    if is_compat_dir_mount; then
+        rmdir "${FOLDER_DIR}"
+        assert_not_listed "${FOLDER_DIR}"
+    fi
+
+    local KEYS; KEYS=$(s3_list_keys "${TEST_BUCKET_1}" "${PREFIX}/${TEST_DIR}_")
+    if is_compat_dir_mount; then
+        if [ -n "${KEYS}" ]; then
+            echo "Expect rmdir to remove all directory objects, but found: ${KEYS}"
+            return 1
+        fi
+    else
+        # s3fs cannot see the "_$folder$" key, so it must be left alone
+        if [ "${KEYS}" != "${FOLDER_KEY}" ]; then
+            echo "Expect only \"${FOLDER_KEY}\" to remain, but found: ${KEYS}"
+            return 1
+        fi
+        s3_rm "${TEST_BUCKET_1}/${FOLDER_URL_KEY}"
+    fi
+}
+
+#
+# A "dir_$folder$" directory with children is found through its key prefix
+# even without compat_dir, and is listed once.
+#
+function test_compat_dir_folder_with_children() {
+    describe "Test a dir_\$folder\$ directory with children with and without compat_dir..."
+
+    local PREFIX; PREFIX=$(basename "${PWD}")
+    local FOLDER_DIR="${TEST_DIR}_folder"
+    local FOLDER_URL_KEY="${PREFIX}/${FOLDER_DIR}_%24folder%24"
+
+    s3_cp "${TEST_BUCKET_1}/${FOLDER_URL_KEY}" --header "Content-Type: application/octet-stream" < /dev/null
+    echo data | s3_cp "${TEST_BUCKET_1}/${PREFIX}/${FOLDER_DIR}/${TEST_TEXT_FILE}"
+
+    assert_listed_dir "${FOLDER_DIR}"
+    # shellcheck disable=SC2010
+    if [ "$(ls -1 | grep -c -x -F "${FOLDER_DIR}")" -ne 1 ]; then
+        echo "Expect \"${FOLDER_DIR}\" to be listed once"
+        ls -1
+        return 1
+    fi
+    if [ "$(cat "${FOLDER_DIR}/${TEST_TEXT_FILE}")" != "data" ]; then
+        echo "Expect to read \"${FOLDER_DIR}/${TEST_TEXT_FILE}\""
+        return 1
+    fi
+
+    rm -f "${FOLDER_DIR}/${TEST_TEXT_FILE}"
+    if is_compat_dir_mount; then
+        rmdir "${FOLDER_DIR}"
+        assert_not_listed "${FOLDER_DIR}"
+    elif [ -d "${FOLDER_DIR}" ]; then
+        # update_parent_dir_stat creates a "dir/" object when the file is
+        # removed, which keeps the directory visible
+        rmdir "${FOLDER_DIR}"
+    fi
+
+    # without compat_dir, the "_$folder$" key is invisible once the
+    # directory is empty
+    s3_rm "${TEST_BUCKET_1}/${FOLDER_URL_KEY}"
+    local KEYS; KEYS=$(s3_list_keys "${TEST_BUCKET_1}" "${PREFIX}/${FOLDER_DIR}")
+    if [ -n "${KEYS}" ]; then
+        echo "Expect no objects to remain, but found: ${KEYS}"
+        return 1
+    fi
+}
+
 function test_cr_filename {
     describe "Testing filename with CR code ..."
 
@@ -3472,7 +3613,9 @@ function add_all_tests {
     # TODO: investigate why only Alpine cannot see the implicit directory objects.
     if ! test -f /etc/os-release || ! grep -q -i -e 'ID=alpine' -e 'ID="alpine"' /etc/os-release; then
         add_tests test_not_existed_dir_obj
+        add_tests test_compat_dir_folder_with_children
     fi
+    add_tests test_compat_dir_objects
     add_tests test_cr_filename
     add_tests test_write_data_with_skip
     add_tests test_not_boundary_writes
