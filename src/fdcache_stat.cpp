@@ -19,6 +19,7 @@
  */
 
 #include <cerrno>
+#include <fcntl.h>
 #include <unistd.h>
 #include <string>
 #include <sys/file.h>
@@ -62,12 +63,21 @@ int CacheFileStat::MakeCacheFileStatPath(const char* path, std::string& sfile_pa
         return -EINVAL;
     }
 
-    if(is_create_dir){
-      int result;
-      if(0 != (result = mkdirp(top_path + mydirname(SAFESTRPTR(path)), 0700))){
-          S3FS_PRN_ERR("failed to create dir(%s) by errno(%d).", path, result);
-          return result;
-      }
+    // [NOTE]
+    // The top directory is made and checked before anything is made or used
+    // in it, see FdManager::MakeCachePath().
+    //
+    int result;
+    if(is_create_dir && 0 != (result = mkdirp(top_path, 0700))){
+        S3FS_PRN_ERR("failed to create dir(%s) by errno(%d).", top_path.c_str(), result);
+        return result;
+    }
+    if(0 != (result = check_safe_dir_path(top_path))){
+        return result;
+    }
+    if(is_create_dir && nullptr != path && 0 != (result = mkdirp(top_path + mydirname(path), 0700))){
+        S3FS_PRN_ERR("failed to create dir(%s) by errno(%d).", path, result);
+        return result;
     }
     if(!path || '\0' == path[0]){
         sfile_path = top_path;
@@ -85,6 +95,13 @@ bool CacheFileStat::CheckCacheFileStatTopDir()
         return true;
     }
 
+    // [NOTE]
+    // If the directory does not exist, it is checked when it is made.
+    //
+    int result = check_safe_dir_path(top_path);
+    if(0 != result && -ENOENT != result){
+        return false;
+    }
     return check_exist_dir_permission(top_path.c_str());
 }
 
@@ -97,7 +114,9 @@ int CacheFileStat::DeleteCacheFileStat(const char* path)
     std::string sfile_path;
     int result;
     if(0 != (result = CacheFileStat::MakeCacheFileStatPath(path, sfile_path, false))){
-        S3FS_PRN_ERR("failed to create cache stat file path(%s)", path);
+        if(-ENOENT != result){
+            S3FS_PRN_ERR("failed to create cache stat file path(%s)", path);
+        }
         return result;
     }
     if(0 != unlink(sfile_path.c_str())){
@@ -123,6 +142,10 @@ bool CacheFileStat::DeleteCacheFileStatDirectory()
         S3FS_PRN_INFO("The path to cache top dir is empty, thus not need to remove it.");
         return true;
     }
+    // The directory is removed by name, see MakeCacheFileStatPath().
+    if(0 != check_safe_dir_path(top_path)){
+        return false;
+    }
     return delete_files_in_dir(top_path.c_str(), true);
 }
 
@@ -135,13 +158,20 @@ bool CacheFileStat::RenameCacheFileStat(const char* oldpath, const char* newpath
     // stat path
     std::string old_filestat;
     std::string new_filestat;
-    if(0 != CacheFileStat::MakeCacheFileStatPath(oldpath, old_filestat, false) || 0 != CacheFileStat::MakeCacheFileStatPath(newpath, new_filestat, false)){
-        return false;
+    int         result;
+    if(0 != (result = CacheFileStat::MakeCacheFileStatPath(oldpath, old_filestat, false)) || 0 != (result = CacheFileStat::MakeCacheFileStatPath(newpath, new_filestat, false))){
+        // if the directory does not exist, there is nothing to rename.
+        return -ENOENT == result;
     }
 
+    // [NOTE]
+    // A symbolic link in place of a stat file is checked, removed and linked
+    // itself, not the file it points to, which may be outside the cache
+    // directory(link() follows it on macOS).
+    //
     // check new stat path
     struct stat st;
-    if(0 == stat(new_filestat.c_str(), &st)){
+    if(0 == lstat(new_filestat.c_str(), &st)){
         // new stat path is existed, then unlink it.
         if(-1 == unlink(new_filestat.c_str())){
             S3FS_PRN_ERR("failed to unlink new cache file stat path(%s) by errno(%d).", new_filestat.c_str(), errno);
@@ -150,13 +180,13 @@ bool CacheFileStat::RenameCacheFileStat(const char* oldpath, const char* newpath
     }
 
     // check old stat path
-    if(0 != stat(old_filestat.c_str(), &st)){
+    if(0 != lstat(old_filestat.c_str(), &st)){
         // old stat path is not existed, then nothing to do any more.
         return true;
     }
 
     // link and unlink
-    if(-1 == link(old_filestat.c_str(), new_filestat.c_str())){
+    if(-1 == linkat(AT_FDCWD, old_filestat.c_str(), AT_FDCWD, new_filestat.c_str(), 0)){
         S3FS_PRN_ERR("failed to link old cache file stat path(%s) to new cache file stat path(%s) by errno(%d).", old_filestat.c_str(), new_filestat.c_str(), errno);
         return false;
     }
@@ -255,12 +285,12 @@ bool CacheFileStat::RawOpen(bool readonly)
     // open
     int tmpfd;
     if(readonly){
-        if(-1 == (tmpfd = open(sfile_path.c_str(), O_RDONLY))){
+        if(-1 == (tmpfd = open(sfile_path.c_str(), O_RDONLY | O_NOFOLLOW))){
             S3FS_PRN_ERR("failed to read only open cache stat file path(%s) - errno(%d)", path.c_str(), errno);
             return false;
         }
     }else{
-        if(-1 == (tmpfd = open(sfile_path.c_str(), O_CREAT|O_RDWR, 0600))){
+        if(-1 == (tmpfd = open(sfile_path.c_str(), O_CREAT|O_RDWR|O_NOFOLLOW, 0600))){
             S3FS_PRN_ERR("failed to open cache stat file path(%s) - errno(%d)", path.c_str(), errno);
             return false;
         }
