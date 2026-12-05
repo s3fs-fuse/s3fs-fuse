@@ -63,7 +63,7 @@ if [ -n "${ALL_TESTS}" ]; then
         "use_cache=${CACHE_DIR} -o ensure_diskfree=${ENSURE_DISKFREE_SIZE} -o fake_diskfree=${FAKE_FREE_DISK_SIZE} -o use_xattr -o update_parent_dir_stat -o max_dirty_data=50"  # max_dirty_data at its minimum to exercise mid-write flushes
         enable_content_md5
         disable_noobj_cache
-        "max_stat_cache_size=100"
+        "max_stat_cache_size=100 -o max_thread_count=1"  # one worker deadlocks if a worker waits for another request
         nocopyapi
         nomultipart
         sigv2
