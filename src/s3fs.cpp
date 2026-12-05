@@ -1492,6 +1492,24 @@ static int s3fs_rmdir(const char* _path)
         }
     }
 
+    // [NOTE]
+    // The check above does not over check, so it never finds the
+    // "dir_$folder$" object.  With compat_dir, remove that object too, or
+    // the directory remains.
+    //
+    if(0 == result && support_compat_dir){
+        std::string folderpath = path;
+        if('/' == *folderpath.rbegin()){
+            folderpath.erase(folderpath.length() - 1);
+        }
+        folderpath += "_$folder$";
+
+        headers_t foldermeta;
+        if(0 == head_request(folderpath, foldermeta)){
+            result = delete_request(folderpath);
+        }
+    }
+
     if(0 == result){
         // update parent directory timestamp
         int update_result;
