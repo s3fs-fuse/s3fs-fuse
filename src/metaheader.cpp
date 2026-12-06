@@ -290,11 +290,11 @@ objtype_t derive_object_type(const std::string& strpath, const headers_t& meta, 
     if(S_ISDIR(mode)){
         if('/' != *strpath.rbegin()){
             return objtype_t::DIR_NOT_TERMINATE_SLASH;
-        }else if(std::string::npos != strpath.find("_$folder$", 0)){
-            return objtype_t::DIR_FOLDER_SUFFIX;
         }else{
             // [NOTE]
             // It returns DIR_NORMAL, although it could be DIR_NOT_EXIST_OBJECT.
+            // A path terminated by "/" is a "dir/" object even if its name
+            // has "_$folder$", so it is never DIR_FOLDER_SUFFIX.
             //
             return objtype_t::DIR_NORMAL;
         }

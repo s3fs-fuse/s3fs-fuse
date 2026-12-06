@@ -713,6 +713,109 @@ function test_chmod_listed_directory_keeps_metadata {
     rm_test_dir
 }
 
+#
+# Without compat_dir, "_$folder$" is a part of a name.  The three tests below
+# check that a name "X_$folder$Y" is never taken for the directory "X".
+#
+# [NOTE]
+# With compat_dir, "X_$folder$Y" is looked up as "X", so the first two
+# tests cannot create such a name beside "X" and do not run.
+#
+function test_chmod_directory_with_folder_suffix_in_name {
+    describe "Test chmod of a directory with _\$folder\$ in its name ..."
+
+    if s3fs_args | grep -q compat_dir; then
+        echo "This test does not run with compat_dir"
+        return 0
+    fi
+
+    local OBJECT_NAME; OBJECT_NAME=$(basename "${PWD}")/"${TEST_DIR}"/
+    local SUFFIX_DIR="${TEST_DIR}_\$folder\$x"
+
+    mk_test_dir
+    chmod 700 "${TEST_DIR}"
+    local ORIGINAL_MODE; ORIGINAL_MODE=$(s3_head "${TEST_BUCKET_1}/${OBJECT_NAME}" | grep -i "^x-amz-meta-mode" | tr -d '\r')
+
+    mkdir "${SUFFIX_DIR}"
+
+    # List the parent so that readdir fills the stat cache from the listing.
+    ls > /dev/null
+
+    # The update must go to the object of this directory, not to "dir/".
+    chmod 777 "${SUFFIX_DIR}"
+
+    local CHANGED_MODE; CHANGED_MODE=$(s3_head "${TEST_BUCKET_1}/${OBJECT_NAME}" | grep -i "^x-amz-meta-mode" | tr -d '\r')
+    if [ "${CHANGED_MODE}" != "${ORIGINAL_MODE}" ]; then
+        echo "chmod of ${SUFFIX_DIR} changed the ${OBJECT_NAME} object(${ORIGINAL_MODE} to ${CHANGED_MODE})"
+        return 1
+    fi
+    if ! get_permissions "${SUFFIX_DIR}" | grep -q 777$; then
+        echo "Could not modify ${SUFFIX_DIR} permissions"
+        return 1
+    fi
+
+    rm_test_dir
+    rmdir "${SUFFIX_DIR}"
+}
+
+function test_stat_file_with_folder_suffix_in_name {
+    describe "Test that a file with _\$folder\$ in its name does not change the attributes of another file ..."
+
+    if s3fs_args | grep -q compat_dir; then
+        echo "This test does not run with compat_dir"
+        return 0
+    fi
+
+    local SUFFIX_FILE="${TEST_TEXT_FILE}_\$folder\$x"
+
+    echo "data" > "${TEST_TEXT_FILE}"
+    chmod 600 "${TEST_TEXT_FILE}"
+    echo "other longer data" > "${SUFFIX_FILE}"
+    chmod 644 "${SUFFIX_FILE}"
+
+    # Let the kernel and s3fs forget the attributes of both files, so that
+    # the lookups below reach s3fs and the object store.
+    sleep 2
+    cat "${SUFFIX_FILE}" > /dev/null
+
+    if ! get_permissions "${TEST_TEXT_FILE}" | grep -q 600$; then
+        echo "${TEST_TEXT_FILE} has the permissions of ${SUFFIX_FILE}: $(get_permissions "${TEST_TEXT_FILE}")"
+        return 1
+    fi
+    if [ "$(get_size "${TEST_TEXT_FILE}")" -ne 5 ]; then
+        echo "${TEST_TEXT_FILE} has the size of ${SUFFIX_FILE}: $(get_size "${TEST_TEXT_FILE}")"
+        return 1
+    fi
+
+    rm_test_file
+    rm_test_file "${SUFFIX_FILE}"
+}
+
+function test_append_after_missing_folder_suffix_lookup {
+    describe "Test that a failed lookup of a name with _\$folder\$ does not hide another file ..."
+
+    echo "entry 1" > "${TEST_TEXT_FILE}"
+
+    # Let the kernel and s3fs forget the attributes of the file, so that the
+    # append below makes the kernel look it up again.
+    sleep 2
+
+    # [NOTE]
+    # Without compat_dir the lookup fails.  With compat_dir it may find the
+    # file itself, as it looks up "X_$folder$" as "X".
+    #
+    stat "${TEST_TEXT_FILE}_\$folder\$" > /dev/null 2>&1 || true
+
+    # The append must not find the file missing, or it would replace it.
+    echo "entry 2" >> "${TEST_TEXT_FILE}"
+    if [ "$(cat "${TEST_TEXT_FILE}")" != "$(printf 'entry 1\nentry 2')" ]; then
+        echo "The append replaced the content of ${TEST_TEXT_FILE}: $(cat "${TEST_TEXT_FILE}")"
+        return 1
+    fi
+
+    rm_test_file
+}
+
 function test_external_modification {
     describe "Test external modification to an object ..."
     echo "old" > "${TEST_TEXT_FILE}"
@@ -3358,6 +3461,9 @@ function add_all_tests {
     add_tests test_external_directory_creation
     add_tests test_external_no_slash_directory_object
     add_tests test_chmod_listed_directory_keeps_metadata
+    add_tests test_chmod_directory_with_folder_suffix_in_name
+    add_tests test_stat_file_with_folder_suffix_in_name
+    add_tests test_append_after_missing_folder_suffix_lookup
     add_tests test_external_modification
     add_tests test_external_creation
     add_tests test_read_external_object
