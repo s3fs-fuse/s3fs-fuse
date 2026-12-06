@@ -2886,6 +2886,20 @@ function assert_not_listed {
     fi
 }
 
+# Makes the next listing of the current directory come from s3fs.
+#
+# [NOTE]
+# The macOS NFS client which FUSE-T uses keeps a directory listing for a few
+# seconds without asking s3fs again, so it does not show objects which
+# another client created after an earlier listing, such as the one at the
+# end of the previous test.  Creating and removing a file in the directory
+# makes it discard the listing.
+#
+function discard_listing_cache {
+    touch "${TEST_DIR}_discard_listing_cache"
+    rm "${TEST_DIR}_discard_listing_cache"
+}
+
 #
 # Directory objects created by other clients take three forms: "dir/",
 # the pre-1.63 "dir" with a directory Content-Type, and "dir_$folder$".
@@ -2905,6 +2919,7 @@ function test_compat_dir_objects() {
     s3_cp "${TEST_BUCKET_1}/${PREFIX}/${SLASH_DIR}/" --header "Content-Type: application/x-directory" < /dev/null
     s3_cp "${TEST_BUCKET_1}/${PREFIX}/${NOSLASH_DIR}" --header "Content-Type: application/x-directory" < /dev/null
     s3_cp "${TEST_BUCKET_1}/${FOLDER_URL_KEY}" --header "Content-Type: application/octet-stream" < /dev/null
+    discard_listing_cache
 
     assert_listed_dir "${SLASH_DIR}"
     assert_listed_dir "${NOSLASH_DIR}"
@@ -2962,6 +2977,7 @@ function test_compat_dir_folder_with_children() {
 
     s3_cp "${TEST_BUCKET_1}/${FOLDER_URL_KEY}" --header "Content-Type: application/octet-stream" < /dev/null
     echo data | s3_cp "${TEST_BUCKET_1}/${PREFIX}/${FOLDER_DIR}/${TEST_TEXT_FILE}"
+    discard_listing_cache
 
     assert_listed_dir "${FOLDER_DIR}"
     # shellcheck disable=SC2010
