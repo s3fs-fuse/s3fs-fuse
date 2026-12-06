@@ -1492,6 +1492,24 @@ static int s3fs_rmdir(const char* _path)
         }
     }
 
+    // [NOTE]
+    // The check above does not over check, so it never finds the
+    // "dir_$folder$" object.  With compat_dir, remove that object too, or
+    // the directory remains.
+    //
+    if(0 == result && support_compat_dir){
+        std::string folderpath = path;
+        if('/' == *folderpath.rbegin()){
+            folderpath.erase(folderpath.length() - 1);
+        }
+        folderpath += "_$folder$";
+
+        headers_t foldermeta;
+        if(0 == head_request(folderpath, foldermeta)){
+            result = delete_request(folderpath);
+        }
+    }
+
     if(0 == result){
         // update parent directory timestamp
         int update_result;
@@ -3794,14 +3812,15 @@ static int readdir_multi_head(const std::string& strpath, const S3ObjList& head,
     }
     if(support_compat_dir && !notfound_list.empty()){      // [NOTE] not need to lock to access this here.
         // dummy header
-        mode_t dirmask = umask(0);      // macos does not have getumask()
-        umask(dirmask);
-
+        //
+        // [NOTE]
+        // There is no mode header, so that the mode is the default which
+        // get_object_attribute() gives a directory with no object.
+        //
         headers_t   dummy_header;
         dummy_header["Content-Type"]     = "application/x-directory";          // directory
         dummy_header["x-amz-meta-uid"]   = std::to_string(is_s3fs_uid ? s3fs_uid : geteuid());
         dummy_header["x-amz-meta-gid"]   = std::to_string(is_s3fs_gid ? s3fs_gid : getegid());
-        dummy_header["x-amz-meta-mode"]  = std::to_string(S_IFDIR | (~dirmask & (S_IRWXU | S_IRWXG | S_IRWXO)));
         dummy_header["x-amz-meta-atime"] = "0";
         dummy_header["x-amz-meta-ctime"] = "0";
         dummy_header["x-amz-meta-mtime"] = "0";
@@ -3809,16 +3828,51 @@ static int readdir_multi_head(const std::string& strpath, const S3ObjList& head,
         for(auto reiter = notfound_list.cbegin(); reiter != notfound_list.cend(); ++reiter){
             int dir_result;
             const std::string& dirpath = *reiter;
+            std::string bpath = mybasename(dirpath);
+            if(use_wtf8){
+                bpath = s3fs_wtf8_decode(bpath);
+            }
+
+            // [NOTE]
+            // The listing gives a "dir_$folder$" key as "dir/" with
+            // objtype_t::DIR_FOLDER_SUFFIX, unless a "dir/" common prefix
+            // replaced it, so this type means that no objects are under the
+            // path.  Look for the "dir_$folder$" object as
+            // get_object_attribute() does, or the directory is only listed
+            // after something has cached its stat.
+            //
+            if(auto iter = headmap.find(dirpath.substr(strpath.length())); headmap.cend() != iter && objtype_t::DIR_FOLDER_SUFFIX == iter->second){
+                std::string folderpath = dirpath.substr(0, dirpath.length() - 1) + "_$folder$";
+                headers_t   foldermeta;
+                if(0 == head_request(folderpath, foldermeta)){
+                    struct stat st;
+                    if(!convert_header_to_stat(dirpath, foldermeta, st, false)){
+                        S3FS_PRN_ERR("failed convert headers to stat[path=%s], so fill empty stat.", folderpath.c_str());
+                        syncfiller.Fill(bpath, nullptr);
+                    }else if(!StatCache::getStatCacheData()->AddStat(dirpath, st, foldermeta, objtype_t::DIR_FOLDER_SUFFIX, false)){
+                        S3FS_PRN_ERR("failed adding stat cache [path=%s], so fill empty stat.", dirpath.c_str());
+                        syncfiller.Fill(bpath, nullptr);
+                    }else{
+                        syncfiller.Fill(bpath, &st);
+                    }
+                    continue;
+                }
+            }
+
             if(-ENOTEMPTY == (dir_result = directory_empty(dirpath.c_str()))){
                 // Found objects under the path, so the path is directory.
-                std::string bpath = mybasename(dirpath);
-                if(use_wtf8){
-                    bpath = s3fs_wtf8_decode(bpath);
-                }
-
+                //
                 // Set stat structure
+                //
+                // [NOTE]
+                // The default mode depends on the trailing slash of the path.
+                //
+                std::string dirkey = dirpath;
+                if('/' != *dirkey.rbegin()){
+                    dirkey += '/';
+                }
                 struct stat st;
-                if(!convert_header_to_stat(dirpath, dummy_header, st, true)){       // forcedir=true
+                if(!convert_header_to_stat(dirkey, dummy_header, st, true)){        // forcedir=true
                     S3FS_PRN_ERR("failed convert headers to stat[path=%s], so fill empty stat.", dirpath.c_str());
                     syncfiller.Fill(bpath, nullptr);
                 }else{
