@@ -428,15 +428,9 @@ void* get_object_req_threadworker(S3fsCurl& s3fscurl, void* arg)
     }
     S3FS_PRN_INFO3("Get Object Request [path=%s][fd=%d][start=%lld][size=%lld]", pthparam->path.c_str(), pthparam->fd, static_cast<long long>(pthparam->start), static_cast<long long>(pthparam->size));
 
-    sse_type_t  ssetype = sse_type_t::SSE_DISABLE;
-    std::string ssevalue;
-    if(!get_object_sse_type(pthparam->path.c_str(), ssetype, ssevalue)){
-        S3FS_PRN_WARN("Failed to get SSE type for file(%s).", pthparam->path.c_str());
-    }
-
     s3fscurl.SetUseAhbe(false);
 
-    pthparam->result = s3fscurl.GetObjectRequest(pthparam->path.c_str(), pthparam->fd, pthparam->start, pthparam->size, ssetype, ssevalue);
+    pthparam->result = s3fscurl.GetObjectRequest(pthparam->path.c_str(), pthparam->fd, pthparam->start, pthparam->size, pthparam->ssetype, pthparam->ssevalue);
 
     return reinterpret_cast<void*>(pthparam->result);
 }
@@ -1483,6 +1477,17 @@ int get_object_request(const std::string& path, int fd, off_t start, off_t size)
     thargs.start  = start;
     thargs.size   = size;
     thargs.result = 0;
+
+    // [NOTE]
+    // Look up the SSE type here, before the request is queued, as
+    // parallel_get_object_request() does.  When the stat cache has no
+    // headers for the path, get_object_sse_type() sends a HEAD request
+    // through the thread pool and waits for it.  Done in a worker, that
+    // wait deadlocks the pool once every worker is doing it.
+    //
+    if(!get_object_sse_type(path.c_str(), thargs.ssetype, thargs.ssevalue)){
+        S3FS_PRN_WARN("Failed to get SSE type for file(%s).", path.c_str());
+    }
 
     // make parameter for thread pool
     thpoolman_param  ppoolparam;

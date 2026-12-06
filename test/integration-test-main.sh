@@ -65,6 +65,47 @@ function test_truncate_file {
     rm_test_file
 }
 
+function test_read_after_flush {
+    describe "Testing read after a flush of the same file ..."
+    echo "${TEST_TEXT}" > "${TEST_TEXT_FILE}"
+
+    # [NOTE]
+    # The shell opens the file, duplicates the descriptor to stdin and
+    # closes the original.  That close is a flush, which drops the stat
+    # cache entry of the file, so the read that follows has to look up
+    # the headers of the object again.  When a thread pool worker did
+    # that, it waited for a HEAD request queued in the same pool, which
+    # deadlocked the pool when every worker did so, as one worker does
+    # with max_thread_count=1.
+    # A process which waits for a read that s3fs never answers cannot be
+    # killed, so read in the background and fail if it does not finish.
+    #
+    local OUTPUT_FILE="${TEMP_DIR}/${TEST_TEXT_FILE}"
+    cat < "${TEST_TEXT_FILE}" > "${OUTPUT_FILE}" &
+    local READ_PID=$!
+    for _ in $(seq 600); do
+        if ! kill -0 "${READ_PID}" 2> /dev/null; then
+            break
+        fi
+        sleep 0.1
+    done
+    if kill -0 "${READ_PID}" 2> /dev/null; then
+        echo "read after flush did not finish within 60 seconds"
+        return 1
+    fi
+    wait "${READ_PID}"
+
+    local CONTENT
+    CONTENT=$(cat "${OUTPUT_FILE}")
+    rm -f "${OUTPUT_FILE}"
+    if [ "${CONTENT}" != "${TEST_TEXT}" ]; then
+        echo "read after flush returned \"${CONTENT}\" instead of \"${TEST_TEXT}\""
+        return 1
+    fi
+
+    rm_test_file
+}
+
 function test_truncate_upload {
     describe "Testing truncate file for uploading ..."
 
@@ -3334,6 +3375,7 @@ function add_all_tests {
     add_tests test_create_empty_file
     add_tests test_append_file
     add_tests test_truncate_file
+    add_tests test_read_after_flush
     add_tests test_truncate_upload
     add_tests test_truncate_empty_file
     add_tests test_truncate_shrink_file

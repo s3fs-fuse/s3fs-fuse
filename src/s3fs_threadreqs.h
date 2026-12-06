@@ -205,10 +205,12 @@ struct parallel_get_object_req_thparam
 struct get_object_req_thparam
 {
     std::string path;
-    int         fd     = -1;
-    off_t       start  = 0;
-    off_t       size   = 0;
-    int         result = 0;
+    int         fd       = -1;
+    off_t       start    = 0;
+    off_t       size     = 0;
+    sse_type_t  ssetype  = sse_type_t::SSE_DISABLE;
+    std::string ssevalue;
+    int         result   = 0;
 };
 
 //-------------------------------------------------------------------
