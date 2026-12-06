@@ -3828,13 +3828,40 @@ static int readdir_multi_head(const std::string& strpath, const S3ObjList& head,
         for(auto reiter = notfound_list.cbegin(); reiter != notfound_list.cend(); ++reiter){
             int dir_result;
             const std::string& dirpath = *reiter;
+            std::string bpath = mybasename(dirpath);
+            if(use_wtf8){
+                bpath = s3fs_wtf8_decode(bpath);
+            }
+
+            // [NOTE]
+            // The listing gives a "dir_$folder$" key as "dir/" with
+            // objtype_t::DIR_FOLDER_SUFFIX, unless a "dir/" common prefix
+            // replaced it, so this type means that no objects are under the
+            // path.  Look for the "dir_$folder$" object as
+            // get_object_attribute() does, or the directory is only listed
+            // after something has cached its stat.
+            //
+            if(auto iter = headmap.find(dirpath.substr(strpath.length())); headmap.cend() != iter && objtype_t::DIR_FOLDER_SUFFIX == iter->second){
+                std::string folderpath = dirpath.substr(0, dirpath.length() - 1) + "_$folder$";
+                headers_t   foldermeta;
+                if(0 == head_request(folderpath, foldermeta)){
+                    struct stat st;
+                    if(!convert_header_to_stat(dirpath, foldermeta, st, false)){
+                        S3FS_PRN_ERR("failed convert headers to stat[path=%s], so fill empty stat.", folderpath.c_str());
+                        syncfiller.Fill(bpath, nullptr);
+                    }else if(!StatCache::getStatCacheData()->AddStat(dirpath, st, foldermeta, objtype_t::DIR_FOLDER_SUFFIX, false)){
+                        S3FS_PRN_ERR("failed adding stat cache [path=%s], so fill empty stat.", dirpath.c_str());
+                        syncfiller.Fill(bpath, nullptr);
+                    }else{
+                        syncfiller.Fill(bpath, &st);
+                    }
+                    continue;
+                }
+            }
+
             if(-ENOTEMPTY == (dir_result = directory_empty(dirpath.c_str()))){
                 // Found objects under the path, so the path is directory.
-                std::string bpath = mybasename(dirpath);
-                if(use_wtf8){
-                    bpath = s3fs_wtf8_decode(bpath);
-                }
-
+                //
                 // Set stat structure
                 //
                 // [NOTE]

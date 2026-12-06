@@ -2854,15 +2854,20 @@ function is_compat_dir_mount {
 }
 
 # Checks that NAME in the current directory is a listed directory.
+#
+# [NOTE]
+# The listing comes first, since looking up NAME caches its stat in s3fs and
+# the listing would then show NAME even if s3fs could not find it by itself.
+#
 function assert_listed_dir {
     local NAME="$1"
-    if [ ! -d "${NAME}" ]; then
-        echo "Expect \"${NAME}\" to be a directory, but it is not"
-        return 1
-    fi
     # shellcheck disable=SC2010
     if ! ls -1 | grep -q -x -F "${NAME}"; then
         echo "Expect to list \"${NAME}\", but it is not listed"
+        return 1
+    fi
+    if [ ! -d "${NAME}" ]; then
+        echo "Expect \"${NAME}\" to be a directory, but it is not"
         return 1
     fi
 }
