@@ -157,6 +157,22 @@ static void test_stat_timestamp_conversion()
     assert_stat_timestamp(restored_metadata, stat_time_type::CTIME, change_time);
 }
 
+//
+// A path terminated by "/" names a "dir/" object.  "_$folder$" in such a
+// path is a part of a name, and must not make the object a "dir_$folder$"
+// one, which the metadata updates would replace.
+//
+static void test_derive_directory_type()
+{
+    headers_t meta;
+    meta["x-amz-meta-mode"] = std::to_string(S_IFDIR | 0755);
+
+    ASSERT_EQUALS(static_cast<int>(objtype_t::DIR_NORMAL), static_cast<int>(derive_object_type("/dir/", meta)));
+    ASSERT_EQUALS(static_cast<int>(objtype_t::DIR_NORMAL), static_cast<int>(derive_object_type("/dir_$folder$x/", meta)));
+    ASSERT_EQUALS(static_cast<int>(objtype_t::DIR_NORMAL), static_cast<int>(derive_object_type("/dir_$folder$/sub/", meta)));
+    ASSERT_EQUALS(static_cast<int>(objtype_t::DIR_NOT_TERMINATE_SLASH), static_cast<int>(derive_object_type("/dir", meta)));
+}
+
 int main(int argc, const char *argv[])
 {
     test_negative_times();
@@ -164,6 +180,7 @@ int main(int argc, const char *argv[])
     test_unparsable_lastmodified();
     test_valid_timespec();
     test_stat_timestamp_conversion();
+    test_derive_directory_type();
 
     return 0;
 }

@@ -213,10 +213,17 @@ static int chk_dir_object_type(const char* path, std::string& normpath, std::str
     pObjType             = pObjType ? pObjType : &tmpObjType;
 
     // Normalize new path.
+    //
+    // [NOTE]
+    // "_$folder$" is cut only with support_compat_dir, when
+    // get_object_attribute() also looks up such a path as "dir/".  Without
+    // it, "_$folder$" is a part of the name, and cutting it would make the
+    // callers update another object than the one whose owner they checked.
+    //
     normpath = path;
     if('/' != *normpath.rbegin()){
         std::string::size_type Pos;
-        if(std::string::npos != (Pos = normpath.find("_$folder$", 0))){
+        if(support_compat_dir && std::string::npos != (Pos = normpath.find("_$folder$", 0))){
             normpath.erase(Pos);
         }
         normpath += "/";
@@ -285,6 +292,7 @@ static int get_object_attribute(const char* path, struct stat* pstbuf, headers_t
     bool         need_meta            = (nullptr != pmeta); // required for stat cache checking
     bool         is_mountpoint        = false;              // path is the mount point
     bool         is_bucket_mountpoint = false;              // path is the mount point which is the bucket root
+    bool         found_folder_suffix  = false;              // found "dir_$folder$" which this function looked up for "dir"
     std::string::size_type Pos;
 
     //
@@ -322,8 +330,10 @@ static int get_object_attribute(const char* path, struct stat* pstbuf, headers_t
     // [NOTE]
     // With "support_compat_dir" and "overcheck", if the path has a "_$folder$" suffix,
     // it will be searched as "dir/".
+    // Without "support_compat_dir", "_$folder$" is a part of the object name and
+    // does not decide the object type.
     //
-    if(std::string::npos != strpath.find("_$folder$", 0)){
+    if(support_compat_dir && std::string::npos != strpath.find("_$folder$", 0)){
         *pObjType = objtype_t::DIR_FOLDER_SUFFIX;
     }else if('/' == *strpath.rbegin()){
         *pObjType = objtype_t::DIR_NORMAL;
@@ -425,7 +435,8 @@ static int get_object_attribute(const char* path, struct stat* pstbuf, headers_t
         //
         if(overcheck && !is_bucket_mountpoint){
             // when support_compat_dir is disabled, strpath maybe have "_$folder$".
-            if('/' != *strpath.rbegin() && std::string::npos == strpath.find("_$folder$", 0)){
+            // It is a part of the object name then, and is checked as any other name.
+            if('/' != *strpath.rbegin() && (!support_compat_dir || std::string::npos == strpath.find("_$folder$", 0))){
                 // now path is "object", do check "object/" for over checking
                 strpath += "/";
 
@@ -447,7 +458,8 @@ static int get_object_attribute(const char* path, struct stat* pstbuf, headers_t
                 // cppcheck-suppress knownConditionTrueFalse
                 if(0 == result){
                     // found "object_$folder$"
-                    *pObjType = objtype_t::DIR_FOLDER_SUFFIX;
+                    *pObjType           = objtype_t::DIR_FOLDER_SUFFIX;
+                    found_folder_suffix = true;
                 }else{
                     // cut "_$folder$" for over checking "no dir object" after here
                     if(std::string::npos != (Pos = strpath.find("_$folder$", 0))){
@@ -456,7 +468,7 @@ static int get_object_attribute(const char* path, struct stat* pstbuf, headers_t
                 }
             }
         }
-        if(0 != result && std::string::npos == strpath.find("_$folder$", 0)){
+        if(0 != result && (!support_compat_dir || std::string::npos == strpath.find("_$folder$", 0))){
             // now path is "object" or "object/", do check "no dir object" which is not object but has only children.
             //
             // [NOTE]
@@ -486,7 +498,7 @@ static int get_object_attribute(const char* path, struct stat* pstbuf, headers_t
             // (ex. s3proxy older than 3.3.0) also returns 200 here when only
             // "dir/" exists; it is treated the same way and handled gracefully.
             //
-            if('/' != *strpath.rbegin() && std::string::npos == strpath.find("_$folder$", 0) && is_need_check_obj_detail(*pmeta)){
+            if('/' != *strpath.rbegin() && (!support_compat_dir || std::string::npos == strpath.find("_$folder$", 0)) && is_need_check_obj_detail(*pmeta)){
                 // check a case of that "object" does not have attribute and "object" is possible to be directory.
                 if(-ENOTEMPTY == directory_empty(strpath.c_str())){
                     // found "non-existed directory object".
@@ -557,12 +569,13 @@ static int get_object_attribute(const char* path, struct stat* pstbuf, headers_t
         *pObjType = objtype_t::NEGATIVE;
 
         // reset original
+        //
+        // [NOTE]
+        // Even if path has "_$folder$", it is not cut here.  Only "path" was
+        // not found: the "dir/" which it would be cut to has not been
+        // checked, and must not be registered as a non-existent object.
+        //
         strpath = path;
-        if(std::string::npos != (Pos = strpath.find("_$folder$", 0))){
-            // if path has "_$folder$", need to cut it.
-            strpath.erase(Pos);
-            strpath += "/";
-        }
         StatCache::getStatCacheData()->AddNegativeStat(strpath);
         return result;
     }
@@ -587,11 +600,15 @@ static int get_object_attribute(const char* path, struct stat* pstbuf, headers_t
 
     // Set cache key(path)
     //
+    // [NOTE]
+    // Only a "dir_$folder$" object which was looked up above for "dir" is
+    // cached as "dir/".  A "_$folder$" in the path which was given is a part
+    // of the name, and cutting it would cache the object as another one.
+    //
     if(is_bucket_mountpoint){
         strpath = "/";
-    }else if(std::string::npos != (Pos = strpath.find("_$folder$", 0))){
-        // if path has "_$folder$", need to cut it.
-        strpath.erase(Pos);
+    }else if(found_folder_suffix){
+        strpath.erase(strpath.length() - strlen("_$folder$"));
         strpath += "/";
     }
 
@@ -2016,6 +2033,16 @@ static int rename_directory(const char* from, const char* to)
                 if(0 != (result = s3fs_rmdir(mn_cur->old_path.c_str()))){
                     S3FS_PRN_ERR("s3fs_rmdir returned an error(%d)", result);
                     return result;
+                }
+
+                // [NOTE]
+                // The old path of a "dir_$folder$" directory has the suffix,
+                // and s3fs_rmdir() does not remove the stat cache of "dir/",
+                // which is the key of that directory.
+                //
+                std::string::size_type Pos = mn_cur->old_path.rfind("_$folder$");
+                if(support_compat_dir && std::string::npos != Pos && Pos + strlen("_$folder$") == mn_cur->old_path.length()){
+                    StatCache::getStatCacheData()->DelStat(mn_cur->old_path.substr(0, Pos) + "/");
                 }
             }else{
                 // remove stat cache
