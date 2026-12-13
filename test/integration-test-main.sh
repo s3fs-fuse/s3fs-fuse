@@ -229,7 +229,7 @@ function test_unlink_open_file {
     # since libfuse 3.12, ENOENT before that): the kernel sends GETATTR
     # without the file handle, which cannot be answered for a file
     # without a path once the kernel attribute cache has expired.
-    if s3fs_args | grep -q hard_remove; then
+    if grep -q hard_remove <<< "$(s3fs_args)"; then
         ../../unlink_open_file "${TEST_TEXT_FILE}" allow_fstat_failure
     else
         ../../unlink_open_file "${TEST_TEXT_FILE}"
@@ -319,7 +319,7 @@ function test_rename_onto_open_file {
     # hidden by the kernel page cache.  The renamed in file is 6 bytes long
     # and the file it replaced was 25 bytes long.
     #
-    s3_head "${TEST_BUCKET_1}/${OBJECT_NAME}" | grep -qiE '^Content-Length: 6[[:space:]]*$'
+    grep -qiE '^Content-Length: 6[[:space:]]*$' <<< "$(s3_head "${TEST_BUCKET_1}/${OBJECT_NAME}")"
 
     # The replaced file must not be written anywhere else either: the
     # destination is the only object under its name, and no internal
@@ -516,10 +516,7 @@ function test_remove_nonempty_directory {
     describe "Testing removing a non-empty directory ..."
     mk_test_dir
     touch "${TEST_DIR}/file"
-    (
-        set +o pipefail
-        rmdir "${TEST_DIR}" 2>&1 | grep -q "Directory not empty"
-    )
+    grep -q "Directory not empty" <<< "$(rmdir "${TEST_DIR}" 2>&1)"
     rm "${TEST_DIR}/file"
     rm_test_dir
 }
@@ -543,10 +540,7 @@ function test_list_directory_after_failed_rmdir {
 
     # rmdir must fail, and must not poison the listing cache with the
     # truncated(max-keys=2) listing requested for the emptiness check.
-    (
-        set +o pipefail
-        rmdir "${DIR_NAME}" 2>&1 | grep -q "Directory not empty"
-    )
+    grep -q "Directory not empty" <<< "$(rmdir "${DIR_NAME}" 2>&1)"
 
     local FILE_CNT; FILE_CNT=$(find "${DIR_NAME}" -mindepth 1 -maxdepth 1 | wc -l)
     if [ "${FILE_CNT}" -ne 3 ]; then
@@ -640,10 +634,9 @@ function test_external_directory_creation {
     describe "Test external directory creation ..."
     local OBJECT_NAME; OBJECT_NAME=$(basename "${PWD}")/directory/"${TEST_TEXT_FILE}"
     echo "data" | s3_cp "${TEST_BUCKET_1}/${OBJECT_NAME}"
-    # shellcheck disable=SC2010
-    ls | grep -q directory
+    grep -q directory <<< "$(ls)"
     stat directory >/dev/null 2>&1
-    get_permissions directory | grep -q 750$
+    grep -q 750$ <<< "$(get_permissions directory)"
     ls directory
     cmp <(echo "data") directory/"${TEST_TEXT_FILE}"
     rm -f directory/"${TEST_TEXT_FILE}"
@@ -656,7 +649,7 @@ function test_external_no_slash_directory_object {
     [ -d no_slash_dir ]
     # updating metadata replaces the old style "dir" object with "dir/"
     chmod 700 no_slash_dir
-    get_permissions no_slash_dir | grep -q 700$
+    grep -q 700$ <<< "$(get_permissions no_slash_dir)"
     touch no_slash_dir/"${TEST_TEXT_FILE}"
     rm no_slash_dir/"${TEST_TEXT_FILE}"
     rmdir no_slash_dir
@@ -675,7 +668,7 @@ function test_chmod_listed_directory_keeps_metadata {
     # With nocopyapi the directory object is always recreated instead of
     # copied, so metadata from other clients cannot be preserved.
     #
-    if s3fs_args | grep -q nocopyapi; then
+    if grep -q nocopyapi <<< "$(s3fs_args)"; then
         echo "This test does not run with nocopyapi"
         return 0
     fi
@@ -713,8 +706,7 @@ function test_chmod_listed_directory_keeps_metadata {
     fi
 
     # List the parent so that readdir fills the stat cache from the listing.
-    # shellcheck disable=SC2010
-    if ! ls | grep -q "${TEST_DIR}"; then
+    if ! grep -q "${TEST_DIR}" <<< "$(ls)"; then
         echo "Not found ${TEST_DIR} directory"
         return 1
     fi
@@ -728,7 +720,7 @@ function test_chmod_listed_directory_keeps_metadata {
         echo "Failed to set 750 permission for ${TEST_DIR} directory"
         return 1
     fi
-    if ! get_permissions "${TEST_DIR}" | grep -q 750$; then
+    if ! grep -q 750$ <<< "$(get_permissions "${TEST_DIR}")"; then
         echo "Could not get the permission for ${TEST_DIR} directory"
         return 1
     fi
@@ -821,7 +813,7 @@ function test_read_external_dir_object() {
 
     echo "test" | s3_cp "${TEST_BUCKET_1}/${OBJECT_NAME}"
 
-    if stat "${SUB_DIR_NAME}" | grep -q '1969-12-31[[:space:]]23:59:59[.]000000000'; then
+    if grep -q '1969-12-31[[:space:]]23:59:59[.]000000000' <<< "$(stat "${SUB_DIR_NAME}")"; then
         echo "sub directory a/c/m time is underflow(-1)."
         return 1
     fi
@@ -891,7 +883,7 @@ function test_update_metadata_external_small_object() {
     # the object metadata is not visible on macos.
     # https://github.com/macos-fuse-t/fuse-t/issues/74
     #
-    if ! uname | grep -q Darwin; then
+    if ! grep -q Darwin <<< "$(uname)"; then
         OBJECT_NAME=$(basename "${PWD}")/"${TEST_RMXATTR_FILE}"
         echo "${TEST_INPUT}" | s3_cp "${TEST_BUCKET_1}/${OBJECT_NAME}" --header "x-amz-meta-xattr: %7B%22key%22%3A%22dmFsdWU%3D%22%7D"
         del_xattr key "${TEST_RMXATTR_FILE}"
@@ -972,7 +964,7 @@ function test_update_metadata_external_large_object() {
     # the object metadata is not visible on macos.
     # https://github.com/macos-fuse-t/fuse-t/issues/74
     #
-    if ! uname | grep -q Darwin; then
+    if ! grep -q Darwin <<< "$(uname)"; then
         OBJECT_NAME=$(basename "${PWD}")/"${TEST_RMXATTR_FILE}"
         s3_cp "${TEST_BUCKET_1}/${OBJECT_NAME}" --header "x-amz-meta-xattr: %7B%22key%22%3A%22dmFsdWU%3D%22%7D" < "${TEMP_DIR}/${BIG_FILE}"
         del_xattr key "${TEST_RMXATTR_FILE}"
@@ -1208,19 +1200,11 @@ function test_utimens_during_multipart {
 function test_special_characters {
     describe "Testing special characters ..."
 
-    (
-        set +o pipefail
-        # shellcheck disable=SC2010
-        ls 'special' 2>&1 | grep -q 'No such file or directory'
-        # shellcheck disable=SC2010
-        ls 'special?' 2>&1 | grep -q 'No such file or directory'
-        # shellcheck disable=SC2010
-        ls 'special*' 2>&1 | grep -q 'No such file or directory'
-        # shellcheck disable=SC2010
-        ls 'special~' 2>&1 | grep -q 'No such file or directory'
-        # shellcheck disable=SC2010
-        ls 'specialμ' 2>&1 | grep -q 'No such file or directory'
-    )
+    grep -q 'No such file or directory' <<< "$(ls 'special' 2>&1)"
+    grep -q 'No such file or directory' <<< "$(ls 'special?' 2>&1)"
+    grep -q 'No such file or directory' <<< "$(ls 'special*' 2>&1)"
+    grep -q 'No such file or directory' <<< "$(ls 'special~' 2>&1)"
+    grep -q 'No such file or directory' <<< "$(ls 'specialμ' 2>&1)"
 
     mkdir "TOYOTA TRUCK 8.2.2"
     rm -rf "TOYOTA TRUCK 8.2.2"
@@ -1233,14 +1217,11 @@ function test_hardlink {
     rm -f "${ALT_TEST_TEXT_FILE}"
     echo foo > "${TEST_TEXT_FILE}"
 
-    (
-        # [NOTE]
-        # FUSE-T reports the ENOTSUP from s3fs_link as 'Input/output error'.
-        # https://github.com/macos-fuse-t/fuse-t/issues/132
-        #
-        set +o pipefail
-        ln "${TEST_TEXT_FILE}" "${ALT_TEST_TEXT_FILE}" 2>&1 | grep -q -e 'Operation not supported' -e 'Not supported' -e 'Input/output error'
-    )
+    # [NOTE]
+    # FUSE-T reports the ENOTSUP from s3fs_link as 'Input/output error'.
+    # https://github.com/macos-fuse-t/fuse-t/issues/132
+    #
+    grep -q -e 'Operation not supported' -e 'Not supported' -e 'Input/output error' <<< "$(ln "${TEST_TEXT_FILE}" "${ALT_TEST_TEXT_FILE}" 2>&1)"
 
     rm_test_file
     rm_test_file "${ALT_TEST_TEXT_FILE}"
@@ -1282,28 +1263,28 @@ function test_extended_attributes {
 
     # set value
     set_xattr key1 value0 "${TEST_TEXT_FILE}"
-    get_xattr key1 "${TEST_TEXT_FILE}" | grep -q '^value0$'
+    grep -q '^value0$' <<< "$(get_xattr key1 "${TEST_TEXT_FILE}")"
 
     # over write value
     set_xattr key1 value1 "${TEST_TEXT_FILE}"
-    get_xattr key1 "${TEST_TEXT_FILE}" | grep -q '^value1$'
+    grep -q '^value1$' <<< "$(get_xattr key1 "${TEST_TEXT_FILE}")"
 
     # append value
     set_xattr key2 value2 "${TEST_TEXT_FILE}"
-    get_xattr key1 "${TEST_TEXT_FILE}" | grep -q '^value1$'
-    get_xattr key2 "${TEST_TEXT_FILE}" | grep -q '^value2$'
+    grep -q '^value1$' <<< "$(get_xattr key1 "${TEST_TEXT_FILE}")"
+    grep -q '^value2$' <<< "$(get_xattr key2 "${TEST_TEXT_FILE}")"
 
     # remove value
     del_xattr key1 "${TEST_TEXT_FILE}"
     get_xattr key1 "${TEST_TEXT_FILE}" && return 1
-    get_xattr key2 "${TEST_TEXT_FILE}" | grep -q '^value2$'
+    grep -q '^value2$' <<< "$(get_xattr key2 "${TEST_TEXT_FILE}")"
 
     # refuse names with '"' or ',', which would be stored as other attributes
     set_xattr 'key3":"dmFsdWUz","key4' value4 "${TEST_TEXT_FILE}" && return 1
     set_xattr 'key3,key4' value4 "${TEST_TEXT_FILE}" && return 1
     find_xattr key3 "${TEST_TEXT_FILE}" && return 1
     find_xattr key4 "${TEST_TEXT_FILE}" && return 1
-    get_xattr key2 "${TEST_TEXT_FILE}" | grep -q '^value2$'
+    grep -q '^value2$' <<< "$(get_xattr key2 "${TEST_TEXT_FILE}")"
 
     rm_test_file
 }
@@ -1406,7 +1387,7 @@ function test_update_time_chown() {
     local ctime; ctime=$(get_ctime "${TEST_TEXT_FILE}")
     local mtime; mtime=$(get_mtime "${TEST_TEXT_FILE}")
 
-    if ! uname | grep -q Darwin; then
+    if ! grep -q Darwin <<< "$(uname)"; then
         if [ "${base_atime}" != "${atime}" ] || [ "${base_ctime}" = "${ctime}" ] || [ "${base_mtime}" != "${mtime}" ]; then
             echo "chown expected updated ctime: $base_ctime != $ctime and same mtime: $base_mtime == $mtime, atime: $base_atime == $atime"
             return 1
@@ -1650,7 +1631,7 @@ function test_update_directory_time_chown {
     local ctime; ctime=$(get_ctime "${TEST_DIR}")
     local mtime; mtime=$(get_mtime "${TEST_DIR}")
 
-    if ! uname | grep -q Darwin; then
+    if ! grep -q Darwin <<< "$(uname)"; then
         if [ "${base_atime}" != "${atime}" ] || [ "${base_ctime}" = "${ctime}" ] || [ "${base_mtime}" != "${mtime}" ]; then
            echo "chown expected updated ctime: $base_ctime != $ctime and same mtime: $base_mtime == $mtime, atime: $base_atime == $atime"
            return 1
@@ -2139,7 +2120,7 @@ function test_posix_acl {
     # Set posix acl(not default)
     #
     setfacl -m "u:${TARGET_ACL_USER}:rwx" "${POSIX_ACL_TEST_DIR1}"
-    if ! getfacl "${POSIX_ACL_TEST_DIR1}" | grep -q "^user:${TARGET_ACL_USER}:rwx"; then
+    if ! grep -q "^user:${TARGET_ACL_USER}:rwx" <<< "$(getfacl "${POSIX_ACL_TEST_DIR1}")"; then
        echo "Could not set posix acl(not default) to ${POSIX_ACL_TEST_DIR1} directory"
        return 1
     fi
@@ -2148,7 +2129,7 @@ function test_posix_acl {
     # Set posix acl(default)
     #
     setfacl -d -m "u:${TARGET_ACL_USER}:rwx" "${POSIX_ACL_TEST_DIR1}"
-    if ! getfacl "${POSIX_ACL_TEST_DIR1}" | grep -q "^default:user:${TARGET_ACL_USER}:rwx"; then
+    if ! grep -q "^default:user:${TARGET_ACL_USER}:rwx" <<< "$(getfacl "${POSIX_ACL_TEST_DIR1}")"; then
        echo "Could not set posix acl(default) to ${POSIX_ACL_TEST_DIR1} directory"
        return 1
     fi
@@ -2157,11 +2138,11 @@ function test_posix_acl {
     # Rename
     #
     mv "${POSIX_ACL_TEST_DIR1}" "${POSIX_ACL_TEST_DIR2}"
-    if ! getfacl "${POSIX_ACL_TEST_DIR2}" | grep -q "^user:${TARGET_ACL_USER}:rwx"; then
+    if ! grep -q "^user:${TARGET_ACL_USER}:rwx" <<< "$(getfacl "${POSIX_ACL_TEST_DIR2}")"; then
        echo "Could not move with posix acl(not default) to ${POSIX_ACL_TEST_DIR2} directory"
        return 1
     fi
-    if ! getfacl "${POSIX_ACL_TEST_DIR2}" | grep -q "^default:user:${TARGET_ACL_USER}:rwx"; then
+    if ! grep -q "^default:user:${TARGET_ACL_USER}:rwx" <<< "$(getfacl "${POSIX_ACL_TEST_DIR2}")"; then
        echo "Could not move with posix acl(default) to ${POSIX_ACL_TEST_DIR2} directory"
        return 1
     fi
@@ -2169,12 +2150,12 @@ function test_posix_acl {
     #
     # Copy with permission
     #
-    cp -rp "${POSIX_ACL_TEST_DIR2}" "${POSIX_ACL_TEST_DIR1}"
-    if ! getfacl "${POSIX_ACL_TEST_DIR1}" | grep -q "^user:${TARGET_ACL_USER}:rwx"; then
+    cp -Rp "${POSIX_ACL_TEST_DIR2}" "${POSIX_ACL_TEST_DIR1}"
+    if ! grep -q "^user:${TARGET_ACL_USER}:rwx" <<< "$(getfacl "${POSIX_ACL_TEST_DIR1}")"; then
        echo "Could not copy with posix acl(not default) to ${POSIX_ACL_TEST_DIR1} directory"
        return 1
     fi
-    if ! getfacl "${POSIX_ACL_TEST_DIR1}" | grep -q "^default:user:${TARGET_ACL_USER}:rwx"; then
+    if ! grep -q "^default:user:${TARGET_ACL_USER}:rwx" <<< "$(getfacl "${POSIX_ACL_TEST_DIR1}")"; then
        echo "Could not copy with posix acl(default) to ${POSIX_ACL_TEST_DIR1} directory"
        return 1
     fi
@@ -2183,7 +2164,7 @@ function test_posix_acl {
     # Overwrite posix acl(not default)
     #
     setfacl -m "u:${TARGET_ACL_USER}:r-x" "${POSIX_ACL_TEST_DIR2}"
-    if ! getfacl "${POSIX_ACL_TEST_DIR2}" | grep -q "^user:${TARGET_ACL_USER}:r-x"; then
+    if ! grep -q "^user:${TARGET_ACL_USER}:r-x" <<< "$(getfacl "${POSIX_ACL_TEST_DIR2}")"; then
        echo "Could not set posix acl(not default) to ${POSIX_ACL_TEST_DIR2} directory"
        return 1
     fi
@@ -2192,7 +2173,7 @@ function test_posix_acl {
     # Overwrite posix acl(default)
     #
     setfacl -d -m "u:${TARGET_ACL_USER}:r-x" "${POSIX_ACL_TEST_DIR2}"
-    if ! getfacl "${POSIX_ACL_TEST_DIR2}" | grep -q "^default:user:${TARGET_ACL_USER}:r-x"; then
+    if ! grep -q "^default:user:${TARGET_ACL_USER}:r-x" <<< "$(getfacl "${POSIX_ACL_TEST_DIR2}")"; then
        echo "Could not set posix acl(default) to ${POSIX_ACL_TEST_DIR2} directory"
        return 1
     fi
@@ -2201,7 +2182,7 @@ function test_posix_acl {
     # Remove posix acl(default)
     #
     setfacl -k "${POSIX_ACL_TEST_DIR2}"
-    if getfacl "${POSIX_ACL_TEST_DIR2}" | grep -q "^default:user:${TARGET_ACL_USER}"; then
+    if grep -q "^default:user:${TARGET_ACL_USER}" <<< "$(getfacl "${POSIX_ACL_TEST_DIR2}")"; then
        echo "Could not remove posix acl(default) to ${POSIX_ACL_TEST_DIR2} directory"
        return 1
     fi
@@ -2210,7 +2191,7 @@ function test_posix_acl {
     # Remove posix acl(all)
     #
     setfacl -b "${POSIX_ACL_TEST_DIR2}"
-    if getfacl "${POSIX_ACL_TEST_DIR2}" | grep -q "^user:${TARGET_ACL_USER}"; then
+    if grep -q "^user:${TARGET_ACL_USER}" <<< "$(getfacl "${POSIX_ACL_TEST_DIR2}")"; then
        echo "Could not remove posix acl(all) to ${POSIX_ACL_TEST_DIR2} directory"
        return 1
     fi
@@ -2219,12 +2200,12 @@ function test_posix_acl {
     # Copy without permission
     #
     rm -rf "${POSIX_ACL_TEST_DIR2}"
-    cp -r "${POSIX_ACL_TEST_DIR1}" "${POSIX_ACL_TEST_DIR2}"
-    if getfacl "${POSIX_ACL_TEST_DIR2}" | grep -q "^default:user:${TARGET_ACL_USER}"; then
+    cp -R "${POSIX_ACL_TEST_DIR1}" "${POSIX_ACL_TEST_DIR2}"
+    if grep -q "^default:user:${TARGET_ACL_USER}" <<< "$(getfacl "${POSIX_ACL_TEST_DIR2}")"; then
        echo "Could not copy without posix acl(default) to ${POSIX_ACL_TEST_DIR2} directory"
        return 1
     fi
-    if getfacl "${POSIX_ACL_TEST_DIR2}" | grep -q "^user:${TARGET_ACL_USER}"; then
+    if grep -q "^user:${TARGET_ACL_USER}" <<< "$(getfacl "${POSIX_ACL_TEST_DIR2}")"; then
        echo "Could not copy without posix acl(all) to ${POSIX_ACL_TEST_DIR2} directory"
        return 1
     fi
@@ -2241,7 +2222,7 @@ function test_posix_acl {
     #
     # Check default inherited posix acl
     #
-    if ! getfacl "${POSIX_ACL_TEST_FILE1}" | grep -q "^user:${TARGET_ACL_USER}:rwx"; then
+    if ! grep -q "^user:${TARGET_ACL_USER}:rwx" <<< "$(getfacl "${POSIX_ACL_TEST_FILE1}")"; then
        echo "Could not set posix acl(inherited default) to ${POSIX_ACL_TEST_FILE1} file"
        return 1
     fi
@@ -2250,7 +2231,7 @@ function test_posix_acl {
     # Overwrite posix acl
     #
     setfacl -m "u:${TARGET_ACL_USER}:r-x" "${POSIX_ACL_TEST_FILE1}"
-    if ! getfacl "${POSIX_ACL_TEST_FILE1}" | grep -q "^user:${TARGET_ACL_USER}:r-x"; then
+    if ! grep -q "^user:${TARGET_ACL_USER}:r-x" <<< "$(getfacl "${POSIX_ACL_TEST_FILE1}")"; then
        echo "Could not overwrite posix acl to ${POSIX_ACL_TEST_FILE1} file"
        return 1
     fi
@@ -2259,7 +2240,7 @@ function test_posix_acl {
     # Rename
     #
     mv "${POSIX_ACL_TEST_FILE1}" "${POSIX_ACL_TEST_FILE2}"
-    if ! getfacl "${POSIX_ACL_TEST_FILE2}" | grep -q "^user:${TARGET_ACL_USER}:r-x"; then
+    if ! grep -q "^user:${TARGET_ACL_USER}:r-x" <<< "$(getfacl "${POSIX_ACL_TEST_FILE2}")"; then
        echo "Could not move with posix acl to ${POSIX_ACL_TEST_FILE2} file"
        return 1
     fi
@@ -2268,7 +2249,7 @@ function test_posix_acl {
     # Copy with permission
     #
     cp -p "${POSIX_ACL_TEST_FILE2}" "${POSIX_ACL_TEST_FILE1}"
-    if ! getfacl "${POSIX_ACL_TEST_FILE1}" | grep -q "^user:${TARGET_ACL_USER}:r-x"; then
+    if ! grep -q "^user:${TARGET_ACL_USER}:r-x" <<< "$(getfacl "${POSIX_ACL_TEST_FILE1}")"; then
        echo "Could not copy with posix acl to ${POSIX_ACL_TEST_FILE1} file"
        return 1
     fi
@@ -2277,7 +2258,7 @@ function test_posix_acl {
     # Remove posix acl
     #
     setfacl -b "${POSIX_ACL_TEST_FILE2}"
-    if getfacl "${POSIX_ACL_TEST_FILE2}" | grep -q "^default:user:${TARGET_ACL_USER}"; then
+    if grep -q "^default:user:${TARGET_ACL_USER}" <<< "$(getfacl "${POSIX_ACL_TEST_FILE2}")"; then
        echo "Could not remove posix acl to ${POSIX_ACL_TEST_FILE2} file"
        return 1
     fi
@@ -2287,7 +2268,7 @@ function test_posix_acl {
     #
     rm -f "${POSIX_ACL_TEST_FILE2}"
     cp "${POSIX_ACL_TEST_FILE1}" "${POSIX_ACL_TEST_FILE2}"
-    if ! getfacl "${POSIX_ACL_TEST_FILE2}" | grep -q "^user:${TARGET_ACL_USER}:rwx"; then
+    if ! grep -q "^user:${TARGET_ACL_USER}:rwx" <<< "$(getfacl "${POSIX_ACL_TEST_FILE2}")"; then
        echo "Could not copy without posix acl(inherited parent) to ${POSIX_ACL_TEST_FILE2} file"
        return 1
     fi
@@ -2296,7 +2277,7 @@ function test_posix_acl {
     # Copy with permission(to no-acl directory)
     #
     cp -p "${POSIX_ACL_TEST_FILE1}" "${POSIX_ACL_TEST_FILE3}"
-    if ! getfacl "${POSIX_ACL_TEST_FILE3}" | grep -q "^user:${TARGET_ACL_USER}:r-x"; then
+    if ! grep -q "^user:${TARGET_ACL_USER}:r-x" <<< "$(getfacl "${POSIX_ACL_TEST_FILE3}")"; then
        echo "Could not copy with posix acl to ${POSIX_ACL_TEST_FILE3} file in no-acl directory"
        return 1
     fi
@@ -2305,7 +2286,7 @@ function test_posix_acl {
     # Copy without permission(to no-acl directory)
     #
     cp "${POSIX_ACL_TEST_FILE1}" "${POSIX_ACL_TEST_FILE4}"
-    if getfacl "${POSIX_ACL_TEST_FILE4}" | grep -q "^user:${TARGET_ACL_USER}"; then
+    if grep -q "^user:${TARGET_ACL_USER}" <<< "$(getfacl "${POSIX_ACL_TEST_FILE4}")"; then
        echo "Could not copy without posix acl to ${POSIX_ACL_TEST_FILE4} file in no-acl directory"
        return 1
     fi
@@ -2613,7 +2594,7 @@ function test_zero_cache_file_stat() {
     # [NOTE]
     # The stat file is a one-line text file, expecting for "<inode>:0"(ex. "4543937: 0").
     #
-    if ! head -1 "${CACHE_DIR}/.${TEST_BUCKET_1}.stat/${CACHE_TESTRUN_DIR}/${TEST_TEXT_FILE}" 2>/dev/null | grep -q ':0$' 2>/dev/null; then
+    if ! grep -q ':0$' <<< "$(head -1 "${CACHE_DIR}/.${TEST_BUCKET_1}.stat/${CACHE_TESTRUN_DIR}/${TEST_TEXT_FILE}" 2>/dev/null)" 2>/dev/null; then
         echo "The cache file stat after creating an empty file is incorrect : ${CACHE_DIR}/.${TEST_BUCKET_1}.stat/${CACHE_TESTRUN_DIR}/${TEST_TEXT_FILE}"
         return 1;
     fi
@@ -2925,13 +2906,11 @@ function test_not_existed_dir_obj() {
     echo data2 | s3_cp "${TEST_BUCKET_1}/${OBJECT_NAME_2}"
 
     # Top directory
-    # shellcheck disable=SC2010
-    if ! ls -1 | grep -q '^not_existed_dir_single$'; then
+    if ! grep -q '^not_existed_dir_single$' <<< "$(ls -1)"; then
         echo "Expect to find \"not_existed_dir_single\" directory, but it is not found"
         return 1
     fi
-    # shellcheck disable=SC2010
-    if ! ls -1 | grep -q '^not_existed_dir_parent$'; then
+    if ! grep -q '^not_existed_dir_parent$' <<< "$(ls -1)"; then
         echo "Expect to find \"not_existed_dir_parent\" directory, but it is not found"
         return 1
     fi
@@ -2941,13 +2920,11 @@ function test_not_existed_dir_obj() {
         echo "Expect to find \"not_existed_dir_single\" directory, but it is not found"
         return 1
     fi
-    # shellcheck disable=SC2010
-    if ! ls -1 not_existed_dir_single | grep -q "^${TEST_TEXT_FILE}\$"; then
+    if ! grep -q "^${TEST_TEXT_FILE}\$" <<< "$(ls -1 not_existed_dir_single)"; then
         echo "Expect to find \"not_existed_dir_single/${TEST_TEXT_FILE}\" file, but it is not found"
         return 1
     fi
-    # shellcheck disable=SC2010
-    if ! ls -1 "not_existed_dir_single/${TEST_TEXT_FILE}" | grep -q "^not_existed_dir_single/${TEST_TEXT_FILE}\$"; then
+    if ! grep -q "^not_existed_dir_single/${TEST_TEXT_FILE}\$" <<< "$(ls -1 "not_existed_dir_single/${TEST_TEXT_FILE}")"; then
         echo "Expect to find \"not_existed_dir_single/${TEST_TEXT_FILE}\" file, but it is not found"
         return 1
     fi
@@ -2957,8 +2934,7 @@ function test_not_existed_dir_obj() {
         echo "Expect to find \"not_existed_dir_parent\" directory, but it is not found"
         return 1
     fi
-    # shellcheck disable=SC2010
-    if ! ls -1 not_existed_dir_parent | grep -q '^not_existed_dir_child'; then
+    if ! grep -q '^not_existed_dir_child' <<< "$(ls -1 not_existed_dir_parent)"; then
         echo "Expect to find \"not_existed_dir_parent/not_existed_dir_child\" directory, but it is not found"
         return 1
     fi
@@ -2966,13 +2942,11 @@ function test_not_existed_dir_obj() {
         echo "Expect to find \"not_existed_dir_parent/not_existed_dir_child\" directory, but it is not found"
         return 1
     fi
-    # shellcheck disable=SC2010
-    if ! ls -1 not_existed_dir_parent/not_existed_dir_child | grep -q "^${TEST_TEXT_FILE}\$"; then
+    if ! grep -q "^${TEST_TEXT_FILE}\$" <<< "$(ls -1 not_existed_dir_parent/not_existed_dir_child)"; then
         echo "Expect to find \"not_existed_dir_parent/not_existed_dir_child/${TEST_TEXT_FILE}\" directory, but it is not found"
         return 1
     fi
-    # shellcheck disable=SC2010
-    if ! ls -1 "not_existed_dir_parent/not_existed_dir_child/${TEST_TEXT_FILE}" | grep -q "^not_existed_dir_parent/not_existed_dir_child/${TEST_TEXT_FILE}\$"; then
+    if ! grep -q "^not_existed_dir_parent/not_existed_dir_child/${TEST_TEXT_FILE}\$" <<< "$(ls -1 "not_existed_dir_parent/not_existed_dir_child/${TEST_TEXT_FILE}")"; then
         echo "Expect to find \"not_existed_dir_parent/not_existed_dir_child/${TEST_TEXT_FILE}\" directory, but it is not found"
         return 1
     fi
@@ -3057,7 +3031,7 @@ function test_write_data_with_skip() {
     #
     # delete cache file if using cache
     #
-    if s3fs_args | grep -q use_cache; then
+    if grep -q use_cache <<< "$(s3fs_args)"; then
         rm -f "${CACHE_DIR}/${TEST_BUCKET_1}/${CACHE_TESTRUN_DIR}/${_SKIPWRITE_FILE}"
         rm -f "${CACHE_DIR}/.${TEST_BUCKET_1}.stat/${CACHE_TESTRUN_DIR}/${_SKIPWRITE_FILE}"
     fi
@@ -3073,7 +3047,7 @@ function test_write_data_with_skip() {
     # [NOTE]
     # This test uses the file used in the previous test as an existing file.
     #
-    if s3fs_args | grep -q use_cache; then
+    if grep -q use_cache <<< "$(s3fs_args)"; then
         rm -f "${CACHE_DIR}/${TEST_BUCKET_1}/${CACHE_TESTRUN_DIR}/${_SKIPWRITE_FILE}"
         rm -f "${CACHE_DIR}/.${TEST_BUCKET_1}.stat/${CACHE_TESTRUN_DIR}/${_SKIPWRITE_FILE}"
     fi
@@ -3110,7 +3084,7 @@ function test_write_data_with_skip() {
     #
     # delete cache file if using cache
     #
-    if s3fs_args | grep -q use_cache; then
+    if grep -q use_cache <<< "$(s3fs_args)"; then
         rm -f "${CACHE_DIR}/${TEST_BUCKET_1}/${CACHE_TESTRUN_DIR}/${_SKIPWRITE_FILE}"
         rm -f "${CACHE_DIR}/.${TEST_BUCKET_1}.stat/${CACHE_TESTRUN_DIR}/${_SKIPWRITE_FILE}"
     fi
@@ -3460,7 +3434,7 @@ function test_pjdfstest_utimensat() {
 }
 
 function add_all_tests {
-    if s3fs_args | grep -q use_cache; then
+    if grep -q use_cache <<< "$(s3fs_args)"; then
         add_tests test_cache_file_stat
         add_tests test_zero_cache_file_stat
         add_tests test_cache_dir_changeable_by_others
@@ -3468,7 +3442,7 @@ function add_all_tests {
     else
         add_tests test_file_names_longer_than_posix
     fi
-    if ! s3fs_args | grep -q ensure_diskfree; then
+    if ! grep -q ensure_diskfree <<< "$(s3fs_args)"; then
         add_tests test_clean_up_cache
     fi
     add_tests test_create_empty_file
@@ -3508,12 +3482,12 @@ function add_all_tests {
     add_tests test_rename_before_close
     add_tests test_multipart_upload
     add_tests test_multipart_copy
-    if s3fs_args | grep -q multipart_copy_size; then
+    if grep -q multipart_copy_size <<< "$(s3fs_args)"; then
         add_tests test_multipart_copy_chmod
     fi
 
     add_tests test_multipart_mix
-    if s3fs_args | grep -q max_dirty_data; then
+    if grep -q max_dirty_data <<< "$(s3fs_args)"; then
         add_tests test_max_dirty_data_flush
     fi
 
@@ -3528,14 +3502,14 @@ function add_all_tests {
     # https://github.com/macos-fuse-t/fuse-t/issues/129
     # https://github.com/macos-fuse-t/fuse-t/issues/133
     #
-    if ! uname | grep -q Darwin; then
+    if ! grep -q Darwin <<< "$(uname)"; then
         add_tests test_symlink
     fi
     # [NOTE]
     # macOS allows mknod(2) of a regular file only for the super-user, and
     # the tests run as an ordinary user.
     #
-    if ! uname | grep -q Darwin; then
+    if ! grep -q Darwin <<< "$(uname)"; then
         add_tests test_mknod
     fi
     # [NOTE]
@@ -3544,7 +3518,7 @@ function add_all_tests {
     # exercise the s3fs xattr handlers.
     # https://github.com/macos-fuse-t/fuse-t/issues/74
     #
-    if ! uname | grep -q Darwin; then
+    if ! grep -q Darwin <<< "$(uname)"; then
         add_tests test_extended_attributes
     fi
     add_tests test_mtime_file
@@ -3554,7 +3528,7 @@ function add_all_tests {
     add_tests test_update_time_xattr
     add_tests test_update_time_touch
     add_tests test_update_time_touch_t
-    if ! mount -t fuse.s3fs | grep "$TEST_BUCKET_MOUNT_POINT_1 " | grep -q -e noatime -e relatime ; then
+    if ! grep -q -e noatime -e relatime <<< "$(mount -t fuse.s3fs | grep "$TEST_BUCKET_MOUNT_POINT_1 ")" ; then
         add_tests test_update_time_touch_a
     fi
     add_tests test_update_time_append
@@ -3564,14 +3538,14 @@ function add_all_tests {
     add_tests test_update_directory_time_chmod
     add_tests test_update_directory_time_chown
     add_tests test_update_directory_time_touch
-    if ! mount -t fuse.s3fs | grep "$TEST_BUCKET_MOUNT_POINT_1 " | grep -q -e noatime -e relatime ; then
+    if ! grep -q -e noatime -e relatime <<< "$(mount -t fuse.s3fs | grep "$TEST_BUCKET_MOUNT_POINT_1 ")" ; then
         add_tests test_update_directory_time_touch_a
     fi
     add_tests test_update_directory_time_set_xattr
     add_tests test_update_directory_time_subdir
     add_tests test_update_chmod_opened_file
-    if s3fs_args | grep -q update_parent_dir_stat; then
-        if ! uname | grep -q Darwin; then
+    if grep -q update_parent_dir_stat <<< "$(s3fs_args)"; then
+        if ! grep -q Darwin <<< "$(uname)"; then
             # [NOTE]
             # s3fs updates the parent directory times when the new file is
             # flushed, after the macOS NFS client cached the directory
@@ -3591,7 +3565,7 @@ function add_all_tests {
     # Re-enable after a release includes the fix from
     # https://github.com/uutils/coreutils/pull/15398
     #
-    if ! uname | grep -q Darwin && command -v setfacl >/dev/null 2>&1 &&
+    if ! grep -q Darwin <<< "$(uname)" && command -v setfacl >/dev/null 2>&1 &&
        ! grep -qx 'VERSION_ID="26.10"' /etc/os-release 2>/dev/null; then
         add_tests test_posix_acl
     fi
@@ -3617,7 +3591,7 @@ function add_all_tests {
     add_tests test_cr_filename
     add_tests test_write_data_with_skip
     add_tests test_not_boundary_writes
-    if s3fs_args | grep -q fake_diskfree && ! s3fs_args | grep -q streamupload; then
+    if grep -q fake_diskfree <<< "$(s3fs_args)" && ! grep -q streamupload <<< "$(s3fs_args)"; then
         add_tests test_ensurespace_evict_cache_file
         add_tests test_diskfull_fallback_upload
     fi
@@ -3630,7 +3604,7 @@ function add_all_tests {
     add_tests test_time_mountpoint
     add_tests test_statvfs
 
-    if ! uname | grep -q Darwin; then
+    if ! grep -q Darwin <<< "$(uname)"; then
         add_tests test_pjdfstest_chflags
         add_tests test_pjdfstest_chmod
         add_tests test_pjdfstest_chown
@@ -3643,7 +3617,7 @@ function add_all_tests {
         # These tests use the mount as other users, who can reach it only
         # with allow_other.
         #
-        if s3fs_args | grep -q allow_other; then
+        if grep -q allow_other <<< "$(s3fs_args)"; then
             add_tests test_pjdfstest_permission
         fi
         add_tests test_pjdfstest_posix_fallocate
@@ -3654,7 +3628,7 @@ function add_all_tests {
         # kernel sends GETATTR without a file handle for a read-only fd
         # and libfuse itself fails the pathless lookup with ESTALE, so
         # this expectation cannot be satisfied.
-        if ! s3fs_args | grep -q hard_remove; then
+        if ! grep -q hard_remove <<< "$(s3fs_args)"; then
             add_tests test_pjdfstest_unlink
         fi
         add_tests test_pjdfstest_utimensat
