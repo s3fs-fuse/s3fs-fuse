@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
 #include <memory>
 #include <mutex>
 #include <random>
@@ -210,7 +211,7 @@ ino_t FdEntity::GetInode() const
     }
 
     struct stat st;
-    if(0 != stat(cachepath.c_str(), &st)){
+    if(0 != lstat(cachepath.c_str(), &st)){
         S3FS_PRN_INFO("could not get stat for file(%s) by errno(%d).", cachepath.c_str(), errno);
         return 0;
     }
@@ -326,8 +327,8 @@ int FdEntity::OpenMirrorFile()
         szfile[NAME_MAX] = '\0';                            // for safety
         mirrorpath = bupdir + "/" + szfile;
 
-        // link mirror file to cache file
-        if(0 == link(cachepath.c_str(), mirrorpath.c_str())){
+        // link mirror file to cache file, not to the target of a symbolic link in its place(link() follows it on macOS)
+        if(0 == linkat(AT_FDCWD, cachepath.c_str(), AT_FDCWD, mirrorpath.c_str(), 0)){
             break;
         }
         if(EEXIST != errno){
@@ -338,7 +339,7 @@ int FdEntity::OpenMirrorFile()
 
     // open mirror file
     int mirrorfd;
-    if(-1 == (mirrorfd = open(mirrorpath.c_str(), O_RDWR))){
+    if(-1 == (mirrorfd = open(mirrorpath.c_str(), O_RDWR | O_NOFOLLOW))){
         S3FS_PRN_ERR("could not open mirror file(%s) by errno(%d).", mirrorpath.c_str(), errno);
         return -errno;
     }
@@ -454,9 +455,13 @@ int FdEntity::Open(const headers_t* pmeta, off_t size, const FileTimes& ts_times
         std::unique_ptr<CacheFileStat> pcfstat;
 
         if(!cachepath.empty()){
-            // using cache
+            // [NOTE]
+            // The cache file is opened, checked and removed without following
+            // a symbolic link in its place, which could point outside the cache
+            // directory.  Then opening it fails.
+            //
             struct stat st;
-            if(stat(cachepath.c_str(), &st) == 0){
+            if(lstat(cachepath.c_str(), &st) == 0){
                 // check if the cache file stale
                 if(!ts_times.IsOmitMTime() && 0 > compare_timespec(st, stat_time_type::MTIME, ts_times.mtime())){
                     S3FS_PRN_DBG("cache file stale, removing: %s", cachepath.c_str());
@@ -470,7 +475,7 @@ int FdEntity::Open(const headers_t* pmeta, off_t size, const FileTimes& ts_times
             pcfstat = std::make_unique<CacheFileStat>(path.c_str());
 
             // try to open cache file
-            if( -1 != (physical_fd = open(cachepath.c_str(), O_RDWR)) &&
+            if( -1 != (physical_fd = open(cachepath.c_str(), O_RDWR | O_NOFOLLOW)) &&
                 0 != (inode = FdEntity::GetInode(physical_fd))        &&
                 pagelist.Deserialize(*pcfstat, inode))
             {
@@ -513,7 +518,7 @@ int FdEntity::Open(const headers_t* pmeta, off_t size, const FileTimes& ts_times
                 inode = 0;
 
                 // could not open cache file or could not load stats data, so initialize it.
-                if(-1 == (physical_fd = open(cachepath.c_str(), O_CREAT|O_RDWR|O_TRUNC, 0600))){
+                if(-1 == (physical_fd = open(cachepath.c_str(), O_CREAT|O_RDWR|O_TRUNC|O_NOFOLLOW, 0600))){
                     int open_errno = errno;
                     S3FS_PRN_ERR("failed to open file(%s). errno(%d)", cachepath.c_str(), open_errno);
 
