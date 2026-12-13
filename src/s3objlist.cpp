@@ -98,21 +98,22 @@ bool S3ObjList::insert(const char* name, const char* etag, bool is_dir, off_t si
     }
 
     // Add new object or update the information of the found same object.
+    //
+    // [NOTE]
+    // An update replaces the entry with the object now being inserted, so
+    // values that the new object lacks are cleared rather than kept.  For
+    // example, the <CommonPrefixes> element "dir" replaces the entry made
+    // from a "dir_$folder$" key: keeping that key's ETag would make readdir
+    // check the "dir/" stat cache against an ETag of a different object,
+    // and the mismatch evicts "dir" from the cached listing.
+    //
     s3obj_entry& entry = objects.try_emplace(newname).first->second;
     entry.normalname.clear();
-    entry.orgname = orgname;
-    entry.type    = type;
-    if(etag){
-        entry.etag = etag;  // over write
-    }
-    if(0 <= size){
-        entry.size = size;
-    }else{
-        entry.size = -1;
-    }
-    if(last_modified){
-        entry.last_modified = last_modified;
-    }
+    entry.orgname       = orgname;
+    entry.type          = type;
+    entry.etag          = etag ? etag : "";
+    entry.size          = (0 <= size) ? size : -1;
+    entry.last_modified = last_modified ? last_modified : "";
 
     // add normalization
     return insert_normalized(orgname.c_str(), newname.c_str(), type);
