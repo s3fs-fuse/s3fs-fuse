@@ -287,6 +287,22 @@ static void test_is_need_check_obj_detail()
     ASSERT_FALSE(is_need_check_obj_detail(notype));
 }
 
+//
+// A path terminated by "/" names a "dir/" object.  "_$folder$" in such a
+// path is a part of a name, and must not make the object a "dir_$folder$"
+// one, which the metadata updates would replace.
+//
+static void test_derive_directory_type()
+{
+    headers_t meta;
+    meta["x-amz-meta-mode"] = std::to_string(S_IFDIR | 0755);
+
+    ASSERT_EQUALS(static_cast<int>(objtype_t::DIR_NORMAL), static_cast<int>(derive_object_type("/dir/", meta)));
+    ASSERT_EQUALS(static_cast<int>(objtype_t::DIR_NORMAL), static_cast<int>(derive_object_type("/dir_$folder$x/", meta)));
+    ASSERT_EQUALS(static_cast<int>(objtype_t::DIR_NORMAL), static_cast<int>(derive_object_type("/dir_$folder$/sub/", meta)));
+    ASSERT_EQUALS(static_cast<int>(objtype_t::DIR_NOT_TERMINATE_SLASH), static_cast<int>(derive_object_type("/dir", meta)));
+}
+
 int main(int argc, const char *argv[])
 {
     test_negative_times();
@@ -298,6 +314,7 @@ int main(int argc, const char *argv[])
     test_derive_object_type();
     test_get_mode_directory();
     test_is_need_check_obj_detail();
+    test_derive_directory_type();
 
     return 0;
 }
