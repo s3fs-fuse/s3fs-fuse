@@ -350,7 +350,7 @@ elif [ "${CONTAINER_FULLNAME}" = "opensuse/leap:16.0" ]; then
         procps
     )
 
-elif [ "${CONTAINER_FULLNAME}" = "alpine:3.24" ]; then
+elif [ "${CONTAINER_FULLNAME}" = "alpine:3.25" ]; then
     PACKAGE_MANAGER_BIN="apk"
     PACKAGE_UPDATE_OPTIONS="update --no-progress"
     PACKAGE_INSTALL_OPTIONS="add --no-progress --no-cache"
