@@ -296,9 +296,10 @@ function test_large_file {
     check_large_object "${file}" "${reference}" 2 || rc=1
 
     # S3 allows at most 10000 parts, so s3fs refuses to upload more without
-    # sending any of them.
+    # sending any of them.  Write the last byte instead of using truncate,
+    # because uutils truncate ignores errors from close.
     local too_large="${mountpoint}/too-large-$$"
-    if truncate -s $((10000 * part_size + 1)) "${too_large}" 2> /dev/null; then
+    if ./write_multiblock -f "${too_large}" -p "$((10000 * part_size)):1" 2> /dev/null; then
         echo "uploading more than 10000 parts did not fail"
         rc=1
     fi

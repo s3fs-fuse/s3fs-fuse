@@ -237,8 +237,11 @@ int main(int argc, char** argv)
                 }
             }
         }
-        // close file
-        close(fd);
+        // close file, which reports an error when s3fs fails to upload it
+        if(-1 == close(fd)){
+            std::cerr << "[ERROR] Failed closing " << *fiter << " by errno : " << errno << std::endl;
+            exit(EXIT_FAILURE);
+        }
     }
 
     exit(EXIT_SUCCESS);
