@@ -20,7 +20,7 @@
 dnl Process this file with autoconf to produce a configure script.
 
 AC_PREREQ([2.69])
-AC_INIT([s3fs],[1.97],[https://github.com/s3fs-fuse/s3fs-fuse/issues])
+AC_INIT([s3fs],[1.98],[https://github.com/s3fs-fuse/s3fs-fuse/issues])
 AC_CONFIG_HEADERS([config.h])
 
 AC_CANONICAL_HOST
