@@ -288,10 +288,12 @@ objtype_t derive_object_type(const std::string& strpath, const headers_t& meta, 
     mode_t mode = convert_meta_to_mode_fmt(meta);
 
     if(S_ISDIR(mode)){
-        if('/' != *strpath.rbegin()){
-            return objtype_t::DIR_NOT_TERMINATE_SLASH;
-        }else if(std::string::npos != strpath.find("_$folder$", 0)){
+        // "dir_$folder$" has no trailing slash either, so test for the
+        // suffix first.
+        if(std::string::npos != strpath.find("_$folder$", 0)){
             return objtype_t::DIR_FOLDER_SUFFIX;
+        }else if('/' != *strpath.rbegin()){
+            return objtype_t::DIR_NOT_TERMINATE_SLASH;
         }else{
             // [NOTE]
             // It returns DIR_NORMAL, although it could be DIR_NOT_EXIST_OBJECT.

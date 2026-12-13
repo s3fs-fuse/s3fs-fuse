@@ -157,6 +157,136 @@ static void test_stat_timestamp_conversion()
     assert_stat_timestamp(restored_metadata, stat_time_type::CTIME, change_time);
 }
 
+//
+// Directory objects are recognized from x-amz-meta-mode, or failing that from
+// a directory Content-Type.  A file type in the mode takes precedence.
+//
+static void test_is_dir_fmt()
+{
+    headers_t meta;
+    ASSERT_FALSE(is_dir_fmt(meta));
+
+    meta["Content-Type"] = "application/x-directory";
+    ASSERT_TRUE(is_dir_fmt(meta));
+    meta["Content-Type"] = "application/x-directory; charset=UTF-8";
+    ASSERT_TRUE(is_dir_fmt(meta));
+    meta["Content-Type"] = "httpd/unix-directory";        // Nextcloud
+    ASSERT_TRUE(is_dir_fmt(meta));
+    meta["Content-Type"] = "application/octet-stream";
+    ASSERT_FALSE(is_dir_fmt(meta));
+
+    // a mode without a file type defers to the Content-Type
+    meta["Content-Type"]    = "application/x-directory";
+    meta["x-amz-meta-mode"] = std::to_string(0755);
+    ASSERT_TRUE(is_dir_fmt(meta));
+
+    meta["x-amz-meta-mode"] = std::to_string(S_IFREG | 0644);
+    ASSERT_FALSE(is_dir_fmt(meta));
+    ASSERT_TRUE(is_reg_fmt(meta));
+
+    meta["Content-Type"]    = "application/octet-stream";
+    meta["x-amz-meta-mode"] = std::to_string(S_IFDIR | 0755);
+    ASSERT_TRUE(is_dir_fmt(meta));
+}
+
+//
+// The directory sub-type follows from the key: "dir/" is the object s3fs
+// creates, "dir" is the pre-1.63 form, and "dir_$folder$" is the form some
+// other tools create.
+//
+static void test_derive_object_type()
+{
+    headers_t dirmeta;
+    dirmeta["Content-Type"]    = "application/x-directory";
+    dirmeta["x-amz-meta-mode"] = std::to_string(S_IFDIR | 0755);
+
+    ASSERT_EQUALS(static_cast<int>(objtype_t::DIR_NORMAL), static_cast<int>(derive_object_type("/dir/", dirmeta)));
+    ASSERT_EQUALS(static_cast<int>(objtype_t::DIR_NOT_TERMINATE_SLASH), static_cast<int>(derive_object_type("/dir", dirmeta)));
+    ASSERT_EQUALS(static_cast<int>(objtype_t::DIR_FOLDER_SUFFIX), static_cast<int>(derive_object_type("/dir_$folder$", dirmeta)));
+
+    headers_t filemeta;
+    filemeta["Content-Type"]    = "text/plain";
+    filemeta["x-amz-meta-mode"] = std::to_string(S_IFREG | 0644);
+    ASSERT_EQUALS(static_cast<int>(objtype_t::FILE), static_cast<int>(derive_object_type("/file", filemeta)));
+
+    headers_t linkmeta;
+    linkmeta["x-amz-meta-mode"] = std::to_string(S_IFLNK | 0777);
+    ASSERT_EQUALS(static_cast<int>(objtype_t::SYMLINK), static_cast<int>(derive_object_type("/link", linkmeta)));
+
+    // an object from another client without a mode takes the caller's default
+    headers_t foreignmeta;
+    foreignmeta["Content-Type"] = "application/unknown";
+    ASSERT_EQUALS(static_cast<int>(objtype_t::FILE), static_cast<int>(derive_object_type("/obj", foreignmeta, objtype_t::FILE)));
+    ASSERT_EQUALS(static_cast<int>(objtype_t::UNKNOWN), static_cast<int>(derive_object_type("/obj", foreignmeta)));
+}
+
+//
+// get_mode() with checkdir decides whether an object without a mode header
+// is a directory.
+//
+static void test_get_mode_directory()
+{
+    headers_t meta;
+    meta["Content-Type"]   = "application/x-directory";
+    meta["Content-Length"] = "0";
+    ASSERT_TRUE(S_ISDIR(get_mode(meta, "/dir", true)));
+    ASSERT_TRUE(S_ISDIR(get_mode(meta, "/dir/", true)));
+
+    // without a mode header, directories default to 0750 and files to 0640
+    ASSERT_EQUALS(static_cast<mode_t>(0750), static_cast<mode_t>(get_mode(meta, "/dir/", true) & 0777));
+    ASSERT_EQUALS(static_cast<mode_t>(0640), static_cast<mode_t>(get_mode(meta, "/dir", true) & 0777));
+
+    // an empty "dir/" key is a directory whatever its Content-Type (GCS
+    // placeholders are often text/plain), but an empty "dir" key is a file
+    meta["Content-Type"] = "text/plain";
+    ASSERT_TRUE(S_ISDIR(get_mode(meta, "/dir/", true)));
+    ASSERT_TRUE(S_ISREG(get_mode(meta, "/dir", true)));
+
+    // a non-empty "dir/" response is not trusted as a directory marker
+    meta["Content-Length"] = "5";
+    ASSERT_TRUE(S_ISREG(get_mode(meta, "/dir/", true)));
+
+    // forcedir is used for directories with no object
+    headers_t empty;
+    ASSERT_TRUE(S_ISDIR(get_mode(empty, "/dir", true, true)));
+    ASSERT_TRUE(S_ISREG(get_mode(empty, "/dir", true, false)));
+
+    // without checkdir no file type is added
+    ASSERT_EQUALS(static_cast<mode_t>(0), static_cast<mode_t>(get_mode(empty, "/dir") & S_IFMT));
+}
+
+//
+// An empty "dir" object with a directory Content-Type but no s3fs metadata
+// may be a placeholder written by another client, so get_object_attribute()
+// checks whether it has children.
+//
+static void test_is_need_check_obj_detail()
+{
+    headers_t meta;
+    meta["Content-Length"] = "0";
+    meta["Content-Type"]   = "httpd/unix-directory";
+    ASSERT_TRUE(is_need_check_obj_detail(meta));
+
+    // an "application/x-directory" object is accepted as is
+    meta["Content-Type"] = "application/x-directory";
+    ASSERT_FALSE(is_need_check_obj_detail(meta));
+
+    // s3fs metadata settles the type
+    meta["Content-Type"]    = "httpd/unix-directory";
+    meta["x-amz-meta-mtime"] = "0";
+    ASSERT_FALSE(is_need_check_obj_detail(meta));
+    meta.erase("x-amz-meta-mtime");
+
+    // a directory object has no content
+    meta["Content-Length"] = "1";
+    ASSERT_FALSE(is_need_check_obj_detail(meta));
+
+    // without a Content-Type there is nothing to check
+    headers_t notype;
+    notype["Content-Length"] = "0";
+    ASSERT_FALSE(is_need_check_obj_detail(notype));
+}
+
 int main(int argc, const char *argv[])
 {
     test_negative_times();
@@ -164,6 +294,10 @@ int main(int argc, const char *argv[])
     test_unparsable_lastmodified();
     test_valid_timespec();
     test_stat_timestamp_conversion();
+    test_is_dir_fmt();
+    test_derive_object_type();
+    test_get_mode_directory();
+    test_is_need_check_obj_detail();
 
     return 0;
 }
