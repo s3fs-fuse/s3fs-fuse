@@ -227,6 +227,25 @@ void test_make_hierarchized_list()
     }
 }
 
+//
+// ListObjects returns a "dir_$folder$" key and then the <CommonPrefixes>
+// element "dir" for the same directory.  The prefix replaces the entry, so
+// the key's ETag, size and LastModified must not survive: readdir checks the
+// "dir/" stat cache against the ETag, and a stale one evicts the directory.
+//
+void test_update_clears_stale_values()
+{
+    S3ObjList list;
+    ASSERT_TRUE(list.insert("dir_$folder$", "etag-folder", false, 0, "2026-01-01T00:00:00.000Z"));
+    ASSERT_STREQUALS("etag-folder", list.GetETag("dir/").c_str());
+
+    ASSERT_TRUE(list.insert("dir", nullptr, true));
+    ASSERT_TRUE(list.IsDir("dir/"));
+    ASSERT_STREQUALS("", list.GetETag("dir/").c_str());
+    ASSERT_STREQUALS("", list.GetLastModified("dir/").c_str());
+    ASSERT_EQUALS(static_cast<off_t>(-1), list.GetSize("dir/"));
+}
+
 int main(int argc, const char *argv[])
 {
     test_hasname();
@@ -237,6 +256,7 @@ int main(int argc, const char *argv[])
     test_dir_folder_suffix_object();
     test_dir_variants_merge();
     test_make_hierarchized_list();
+    test_update_clears_stale_values();
 
     return 0;
 }

@@ -400,6 +400,13 @@ function s3_list_keys() {
         | while read -r KEY; do printf '%b\n' "${KEY//%/\\x}"; done
 }
 
+function s3_rm() {
+    local S3_PATH=$1
+    curl --aws-sigv4 "aws:amz:$S3_ENDPOINT:s3" --user "$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY" \
+        --cacert "$S3PROXY_CACERT_FILE" --fail --silent \
+        --request DELETE "$S3_URL/$S3_PATH"
+}
+
 function s3_mb() {
     local S3_BUCKET=$1
     curl --aws-sigv4 "aws:amz:$S3_ENDPOINT:s3" --user "$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY" \
