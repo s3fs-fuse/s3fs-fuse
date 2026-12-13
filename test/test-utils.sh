@@ -386,6 +386,18 @@ function s3_head() {
         --head "$S3_URL/$S3_PATH"
 }
 
+# Writes an object's data to stdout.
+function s3_get() {
+    local S3_PATH=$1
+    shift
+    set_sse_curl_args
+    curl --aws-sigv4 "aws:amz:$S3_ENDPOINT:s3" --user "$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY" \
+        --cacert "$S3PROXY_CACERT_FILE" --fail --silent \
+        "${SSE_CURL_ARGS[@]}" \
+        "$@" \
+        "$S3_URL/$S3_PATH"
+}
+
 # Prints the keys under a prefix, one per line.  The keys are listed URL
 # encoded, so that a key with any byte is valid XML, and decoded here.
 function s3_list_keys() {
