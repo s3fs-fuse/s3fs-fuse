@@ -78,7 +78,7 @@ fi
 function find_xattr() {
     if [ "$(uname)" = "Darwin" ]; then
         local LIST_XATTRS_KEYVALS; LIST_XATTRS_KEYVALS=$(xattr -l "$2" 2>/dev/null)
-        if ! echo "${LIST_XATTRS_KEYVALS}" | grep -q "$1"; then
+        if ! grep -q "$1" <<< "${LIST_XATTRS_KEYVALS}"; then
             return 1
         fi
     else
@@ -482,8 +482,8 @@ function s3fs_args() {
 # through, so timestamp resolution is no longer a reason to wait.
 #
 function wait_ostype() {
-    if [ -z "$2" ] || uname | grep -q "$2"; then
-        if [ -n "$1" ] && ! (echo "$1" | grep -q '[^0-9]'); then
+    if [ -z "$2" ] || grep -q "$2" <<< "$(uname)"; then
+        if [ -n "$1" ] && ! grep -q '[^0-9]' <<< "$1"; then
             sleep "$1"
         fi
     fi

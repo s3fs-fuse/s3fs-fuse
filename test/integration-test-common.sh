@@ -266,7 +266,7 @@ function start_s3fs {
     local DIRECT_IO_OPT=""
     if [ "$(uname)" = "Darwin" ]; then
        # Skip sudo when indexing is already disabled, e.g., non-interactive runs
-       if mdutil -a -s | grep -q -i 'enabled'; then
+       if grep -q -i 'enabled' <<< "$(mdutil -a -s)"; then
            sudo mdutil -a -i off
        fi
     fi
@@ -389,7 +389,7 @@ function start_s3fs {
         local MAX_TRIES=$(( ${RETRIES:=20} * 10 ))
         while [ "${TRYCOUNT}" -le "${MAX_TRIES}" ]; do
             _DF_RESULT=$(df 2>/dev/null)
-            if echo "${_DF_RESULT}" | grep -q "${TEST_BUCKET_MOUNT_POINT_1}"; then
+            if grep -q "${TEST_BUCKET_MOUNT_POINT_1}" <<< "${_DF_RESULT}"; then
                 break;
             fi
             sleep 0.1
@@ -415,7 +415,7 @@ function start_s3fs {
 function stop_s3fs {
     # Retry in case file system is in use
     if [ "$(uname)" = "Darwin" ]; then
-        if df | grep -q "${TEST_BUCKET_MOUNT_POINT_1}"; then
+        if grep -q "${TEST_BUCKET_MOUNT_POINT_1}" <<< "$(df)"; then
             retry 100 df "|" grep -q "${TEST_BUCKET_MOUNT_POINT_1}" "&&" umount "${TEST_BUCKET_MOUNT_POINT_1}"
         fi
     else
