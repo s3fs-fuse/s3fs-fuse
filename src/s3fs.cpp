@@ -3288,14 +3288,16 @@ static int s3fs_open(const char* _path, struct fuse_file_info* fi)
         }
     }else{
         // [NOTE]
-        // If the file has already been opened and edited, the file size in
-        // the edited state is given priority.
-        // This prevents the file size from being reset to its original size
-        // if you keep the file open, shrink its size, and then read the file
-        // from another process while it has not yet been flushed.
+        // If the file has already been opened, its current size is given
+        // priority, as in s3fs_getattr.  The stat cache is not deleted above
+        // while the file is open, so it can still have an older size: after
+        // shrinking an open file that has not been flushed, or after an
+        // O_TRUNC open which has flushed the empty file and so is no longer
+        // modified.  Taking the size from the stat cache would resize the
+        // file back to its old size when another process opens it.
         //
-        if(nullptr != (ent = autoent.OpenExistFdEntity(path)) && ent->IsModified()){
-            // sets the file size being edited.
+        if(nullptr != (ent = autoent.OpenExistFdEntity(path))){
+            // sets the size of the open file.
             auto entsize = ent->GetSize();
             if(!entsize){
                 return -EIO;

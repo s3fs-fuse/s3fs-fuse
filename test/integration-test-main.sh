@@ -195,6 +195,27 @@ function test_truncate_shrink_read_file {
     rm_test_file
 }
 
+function test_open_trunc_second_open {
+    describe "Testing O_TRUNC open followed by a second open before the first write ..."
+
+    dd if=/dev/urandom of="${TEST_TEXT_FILE}" bs=100 count=1
+
+    # Open with O_TRUNC, open the file again before writing, then write.
+    # The second open must not resize the file back to its old size.
+    exec 3>"${TEST_TEXT_FILE}"
+    exec 4<"${TEST_TEXT_FILE}"
+    printf 'abc' >&3
+    exec 3>&- 4<&-
+
+    check_file_size "${TEST_TEXT_FILE}" 3
+    if [ "$(cat "${TEST_TEXT_FILE}")" != "abc" ]; then
+        echo "error: unexpected content"
+        return 1
+    fi
+
+    rm_test_file
+}
+
 function test_truncate_closed_file {
     describe "Testing truncate(2) on a file which is not open ..."
 
@@ -3716,6 +3737,7 @@ function add_all_tests {
     add_tests test_truncate_shrink_file
     add_tests test_truncate_grow_file
     add_tests test_truncate_shrink_read_file
+    add_tests test_open_trunc_second_open
     add_tests test_truncate_closed_file
     add_tests test_unlink_open_file
     add_tests test_mv_file
