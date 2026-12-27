@@ -2380,10 +2380,6 @@ ssize_t FdEntity::WriteMixMultipart(PseudoFdInfo* pseudo_obj, const char* bytes,
             FdManager::FreeReservedDiskSpace(restsize);
         }else{
             // not enough disk space
-            if((start + static_cast<off_t>(size)) <= S3fsCurl::GetMultipartSize()){
-                S3FS_PRN_WARN("Not enough local storage to cache write request till multipart upload can start: [path=%s][physical_fd=%d][offset=%lld][size=%zu]", path.c_str(), physical_fd, static_cast<long long int>(start), size);
-                return -ENOSPC;   // No space left on device
-            }
             if(0 != (result = NoCachePreMultipartUploadRequest(pseudo_obj))){
                 S3FS_PRN_ERR("failed to switch multipart uploading with no cache(errno=%d)", result);
                 return result;
