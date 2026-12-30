@@ -3100,19 +3100,19 @@ static int s3fs_truncate(const char* _path, off_t size, struct fuse_file_info* i
         // File exists
 
         // [NOTE]
-        // If the file is open, changing the size of the temporary FdEntity
-        // below is sufficient, because the file is flushed before it is
-        // closed.
-        // If no file descriptor is open(truncate(2) was called on a closed
-        // file), the temporary FdEntity is released without flushing when
-        // this function returns, so the resized file must be uploaded here.
+        // If the file is open for writing, changing the size of the temporary
+        // FdEntity below is sufficient, because the file is flushed before it
+        // is closed.
+        // If no writable file descriptor is open(truncate(2) was called on a
+        // file which is closed or only open for reading), nothing flushes the
+        // file later, so the resized file must be uploaded here.
         //
         // The new size must be set even if the file is being edited through
         // another file descriptor, so set the ignore_modify flag. Otherwise
         // FdManager::Open() keeps the size of the edited file and the truncate
         // is lost.
         //
-        int open_fd_count = FdManager::GetOpenFdCount(path);
+        bool need_flush = !FdManager::HasWritableFd(path);
 
         // [NOTE]
         // The current file times are set like s3fs_open, so that a newly
@@ -3131,8 +3131,6 @@ static int s3fs_truncate(const char* _path, off_t size, struct fuse_file_info* i
             S3FS_PRN_ERR("could not open file(%s): result=%d(ent is null(%p))", path, error, ent);   // [NOTE] read ent to avoid errors with cppcheck etc
             return error;
         }
-
-        bool need_flush = (0 == open_fd_count);
 
 #ifdef __APPLE__
         // [NOTE]

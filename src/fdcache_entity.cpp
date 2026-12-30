@@ -18,6 +18,7 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
  */
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -301,6 +302,12 @@ int FdEntity::OpenPseudoFd(int flags)
 int FdEntity::GetOpenCountHasLock() const
 {
     return static_cast<int>(pseudo_fd_map.size());
+}
+
+bool FdEntity::HasWritableFd() const
+{
+    const std::lock_guard<std::mutex> lock(fdent_lock);
+    return std::any_of(pseudo_fd_map.cbegin(), pseudo_fd_map.cend(), [](const auto& pseudo_fd){ return pseudo_fd.second->Writable(); });
 }
 
 //

@@ -60,8 +60,8 @@ class FdManager
       static int GetVfsStat(const char* path, struct statvfs* vfsbuf);
       static off_t GetEnsureFreeDiskSpaceHasLock() REQUIRES(FdManager::reserved_diskspace_lock);
 
-      // Returns the number of open pseudo fd.
-      int GetPseudoFdCount(const char* path) REQUIRES(fd_manager_lock);
+      // Returns whether a writable pseudo fd is open.
+      bool HasWritablePseudoFd(const char* path) REQUIRES(fd_manager_lock);
       void DetachEntitiesByPath(const std::string& path, const FdEntity* except_ent) REQUIRES(fd_manager_lock);
       bool UpdateEntityToTempPath() REQUIRES(fd_manager_lock);
       void CleanupCacheDirInternal(const std::string &path = "") REQUIRES(cache_cleanup_lock);
@@ -95,7 +95,7 @@ class FdManager
       static bool SetCheckCacheDirExist(bool is_check);
       static bool CheckCacheDirExist();
       static bool HasOpenEntityFd(const char* path);
-      static int GetOpenFdCount(const char* path);
+      static bool HasWritableFd(const char* path);
       static off_t GetEnsureFreeDiskSpace()
       {
           const std::lock_guard<std::mutex> lock(FdManager::reserved_diskspace_lock);

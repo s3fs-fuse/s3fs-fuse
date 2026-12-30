@@ -243,6 +243,13 @@ function test_truncate_closed_file {
     check_file_size "${TEST_TEXT_FILE}" 8
     cmp "${TEST_TEXT_FILE}" <(printf '0123\0\0\0\0')
 
+    # The file is open, but only for reading
+    exec 3<"${TEST_TEXT_FILE}"
+    ../../path_truncate "${TEST_TEXT_FILE}" 2
+    exec 3<&-
+    check_file_size "${TEST_TEXT_FILE}" 2
+    cmp "${TEST_TEXT_FILE}" <(printf '01')
+
     rm_test_file
 }
 
