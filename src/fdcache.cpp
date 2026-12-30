@@ -805,6 +805,14 @@ void FdManager::Rename(const std::string &from, const std::string &to)
 
         // set new fd entity to map
         fent.insert_or_assign(fentmapkey, std::move(ent));
+    }else{
+        // [NOTE]
+        // The source is not open, so it has no entity whose cache file replaces
+        // the cache file of the destination.  That cache file must not be left:
+        // it holds the replaced contents, and it is taken for the renamed in
+        // object whenever it is not older than that object.
+        //
+        FdManager::DeleteCacheFile(to.c_str());
     }
 }
 
