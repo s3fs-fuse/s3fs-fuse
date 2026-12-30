@@ -185,6 +185,7 @@ class FdEntity : public std::enable_shared_from_this<FdEntity>
             return GetOpenCountHasLock();
         }
         int GetOpenCountHasLock() const REQUIRES(FdEntity::fdent_lock);
+        bool HasWritableFd() const;
         std::string GetPath() const
         {
             const std::lock_guard<std::mutex> lock(fdent_lock);

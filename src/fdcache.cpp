@@ -472,13 +472,13 @@ bool FdManager::HasOpenEntityFd(const char* path)
 }
 
 // [NOTE]
-// Returns the number of open pseudo fd.
+// Returns whether a writable pseudo fd is open.
 //
-int FdManager::GetOpenFdCount(const char* path)
+bool FdManager::HasWritableFd(const char* path)
 {
     const std::lock_guard<std::mutex> lock(FdManager::fd_manager_lock);
 
-    return FdManager::get()->GetPseudoFdCount(path);
+    return FdManager::get()->HasWritablePseudoFd(path);
 }
 
 //------------------------------------------------
@@ -729,12 +729,12 @@ FdEntity* FdManager::OpenExistFdEntity(const char* path, int& fd, int flags)
     return ent;
 }
 
-int FdManager::GetPseudoFdCount(const char* path)
+bool FdManager::HasWritablePseudoFd(const char* path)
 {
     S3FS_PRN_DBG("[path=%s]", SAFESTRPTR(path));
 
     if(!path || '\0' == path[0]){
-        return 0;
+        return false;
     }
 
     UpdateEntityToTempPath();
@@ -743,11 +743,11 @@ int FdManager::GetPseudoFdCount(const char* path)
     for(const auto& [entpath, entity] : fent){
         if(entity && !entity->IsDetached() && entity->GetPath() == path){
             // found the entity for the path
-            return entity->GetOpenCount();
+            return entity->HasWritableFd();
         }
     }
     // not found entity
-    return 0;
+    return false;
 }
 
 void FdManager::Rename(const std::string &from, const std::string &to)
