@@ -3107,23 +3107,12 @@ static int s3fs_truncate(const char* _path, off_t size, struct fuse_file_info* i
         // file), the temporary FdEntity is released without flushing when
         // this function returns, so the resized file must be uploaded here.
         //
-        // [NOTICE]
-        // FdManager::Open() ignores changes that reduce the file size for the
-        // file you are editing. However, if user opens only once, edit it,
-        // and then shrink the file, it should be done.
-        // Therefore, if the number of open files is 1 or less, no edits
-        // other than that fd will be made, and the files will be shrunk
-        // using ignore_modify flag even while editing.
-        // See the comments when merging this code for FUSE2 limitations.
-        // (In FUSE3, it will be possible to handle it reliably using fuse_file_info.)
+        // The new size must be set even if the file is being edited through
+        // another file descriptor, so set the ignore_modify flag. Otherwise
+        // FdManager::Open() keeps the size of the edited file and the truncate
+        // is lost.
         //
-        int  open_fd_count = FdManager::GetOpenFdCount(path);
-        bool ignore_modify;
-        if(1 < open_fd_count){
-            ignore_modify = false;
-        }else{
-            ignore_modify = true;
-        }
+        int open_fd_count = FdManager::GetOpenFdCount(path);
 
         // [NOTE]
         // The current file times are set like s3fs_open, so that a newly
@@ -3135,7 +3124,7 @@ static int s3fs_truncate(const char* _path, off_t size, struct fuse_file_info* i
         ts_times.SetAll(stbuf);
 
         int error = 0;
-        if(nullptr == (ent = autoent.Open(path, &meta, size, ts_times, O_RDWR, false, true, ignore_modify, &error))){
+        if(nullptr == (ent = autoent.Open(path, &meta, size, ts_times, O_RDWR, false, true, true, &error))){
             if(0 == error){
                 error = -EIO;
             }
@@ -3310,8 +3299,9 @@ static int s3fs_open(const char* _path, struct fuse_file_info* fi)
 
     FileTimes ts_times;     // Default: all time values are set UTIME_OMIT
     ts_times.SetAll(st);
-    int error = 0;
-    if(nullptr == (ent = autoent.Open(path, &meta, st.st_size, ts_times, fi->flags, false, true, false, &error))){
+    int  error       = 0;
+    bool is_truncate = (0 != (static_cast<unsigned int>(fi->flags) & O_TRUNC));     // truncate even if the file is being edited
+    if(nullptr == (ent = autoent.Open(path, &meta, st.st_size, ts_times, fi->flags, false, true, is_truncate, &error))){
         if(0 == error){
             error = -EIO;
         }

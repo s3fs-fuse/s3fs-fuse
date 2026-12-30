@@ -30,6 +30,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
+#include <vector>
 
 #include "common.h"
 #include "fdcache_entity.h"
@@ -420,6 +421,21 @@ int FdEntity::Open(const headers_t* pmeta, off_t size, const FileTimes& ts_times
 
         // check only file size(do not need to save cfs and time.
         if(0 <= size && pagelist.Size() != size){
+            // [NOTE]
+            // The threads of a stream upload read the temporary file, so wait
+            // for them before shrinking it. The parts they uploaded can be
+            // beyond the new size, so that upload is discarded below.
+            //
+            std::vector<PseudoFdInfo*> shrunk_uploads;
+            if(FdEntity::streamupload && size < pagelist.Size()){
+                for(const auto& [pseudo_fd, pseudo_obj] : pseudo_fd_map){
+                    if(pseudo_obj->IsUploading()){
+                        pseudo_obj->WaitAllThreadsExit();     // ignore the result, because the upload is discarded
+                        shrunk_uploads.push_back(pseudo_obj.get());
+                    }
+                }
+            }
+
             // truncate temporary file size
             if(-1 == ftruncate(physical_fd, size) || -1 == fsync(physical_fd)){
                 S3FS_PRN_ERR("failed to truncate temporary file(physical_fd=%d) by errno(%d).", physical_fd, errno);
@@ -427,6 +443,10 @@ int FdEntity::Open(const headers_t* pmeta, off_t size, const FileTimes& ts_times
             }
             // resize page list
             pagelist.Resize(size, false, true);           // Areas with increased size are modified
+
+            for(auto* pseudo_obj : shrunk_uploads){
+                AbortStreamUpload(pseudo_obj, path);      // abort upload and rebuild untreated list
+            }
         }
 
         // set untreated area

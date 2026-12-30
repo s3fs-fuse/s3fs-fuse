@@ -195,6 +195,36 @@ function test_truncate_shrink_read_file {
     rm_test_file
 }
 
+function test_truncate_modified_open_file {
+    describe "Testing truncate a file which is open and modified by another file descriptor ..."
+
+    # [NOTE]
+    # The subshells write to their standard output, which stays open. Using
+    # "printf >&3" instead would flush the file after each command, because
+    # the shell closes a duplicate of the descriptor.
+    #
+
+    # The truncate command opens the file with a second file descriptor
+    # shellcheck disable=SC2094
+    (printf '0123456789'; "${TRUNCATE_BIN}" -s 4 "${TEST_TEXT_FILE}") > "${TEST_TEXT_FILE}"
+    check_file_size "${TEST_TEXT_FILE}" 4
+    cmp "${TEST_TEXT_FILE}" <(printf '0123')
+
+    # Opening with O_TRUNC
+    # shellcheck disable=SC2094
+    (printf '0123456789'; printf 'abc' > "${TEST_TEXT_FILE}") > "${TEST_TEXT_FILE}"
+    check_file_size "${TEST_TEXT_FILE}" 3
+    cmp "${TEST_TEXT_FILE}" <(printf 'abc')
+
+    # A writer which appends continues at the new end of the file
+    # shellcheck disable=SC2094
+    (printf '0123456789'; "${TRUNCATE_BIN}" -s 0 "${TEST_TEXT_FILE}"; printf 'def') >> "${TEST_TEXT_FILE}"
+    check_file_size "${TEST_TEXT_FILE}" 3
+    cmp "${TEST_TEXT_FILE}" <(printf 'def')
+
+    rm_test_file
+}
+
 function test_truncate_closed_file {
     describe "Testing truncate(2) on a file which is not open ..."
 
@@ -3716,6 +3746,7 @@ function add_all_tests {
     add_tests test_truncate_shrink_file
     add_tests test_truncate_grow_file
     add_tests test_truncate_shrink_read_file
+    add_tests test_truncate_modified_open_file
     add_tests test_truncate_closed_file
     add_tests test_unlink_open_file
     add_tests test_mv_file
