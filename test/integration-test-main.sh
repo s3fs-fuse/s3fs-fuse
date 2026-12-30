@@ -301,6 +301,27 @@ function test_mv_to_exist_file {
     rm_test_file "${BIG_FILE}-mv"
 }
 
+function test_mv_older_file_to_exist_file {
+    describe "Testing mv older file to newer exist file ..."
+
+    local OBJECT_NAME; OBJECT_NAME=$(basename "${PWD}")/"${ALT_TEST_TEXT_FILE}"
+
+    # The destination is newer than the source, so is its cache file.
+    echo "source" > "${TEST_TEXT_FILE}"
+    touch -t 202001010000 "${TEST_TEXT_FILE}"
+    echo "replaced destination" > "${ALT_TEST_TEXT_FILE}"
+
+    mv "${TEST_TEXT_FILE}" "${ALT_TEST_TEXT_FILE}"
+
+    cmp "${ALT_TEST_TEXT_FILE}" <(echo "source")
+
+    # The contents before the appended data must not come from the replaced file.
+    echo "appended" >> "${ALT_TEST_TEXT_FILE}"
+    cmp <(s3_get "${TEST_BUCKET_1}/${OBJECT_NAME}") <(printf 'source\nappended\n')
+
+    rm_test_file "${ALT_TEST_TEXT_FILE}"
+}
+
 function test_rename_onto_open_file {
     describe "Testing rename onto an open file ..."
 
@@ -3720,6 +3741,7 @@ function add_all_tests {
     add_tests test_unlink_open_file
     add_tests test_mv_file
     add_tests test_mv_to_exist_file
+    add_tests test_mv_older_file_to_exist_file
     add_tests test_rename_onto_open_file
     add_tests test_mv_empty_directory
     add_tests test_mv_nonempty_directory
